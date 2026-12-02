@@ -228,6 +228,8 @@ class DashboardCreate(BaseModel):
 class TransformationStep(BaseModel):
     type: str  # rename, drop, type_convert, filter, sort, derived_column
     params: Dict[str, Any]
+    id: Optional[str] = None
+    description: Optional[str] = None
 
 class DatasetTransformUpdate(BaseModel):
     transformations: List[TransformationStep]

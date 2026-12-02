@@ -87,6 +87,18 @@ Numeric outliers use Tukey IQR fences (`Q1 − 1.5 × IQR`, `Q3 + 1.5 × IQR`). 
 
 Each potential issue includes a stable issue type/code, severity, scope, affected column when applicable, count, percentage and unit, detection method, explanation, and supporting statistics. Dataset-wide missingness percentages use cells; column-level missingness and row issues use rows; parse issues use non-missing values. This structure is intended for later preprocessing recommendations and does not apply any changes.
 
+## Intelligent preprocessing
+
+Data preparation reuses `DataProfiler.profile_dataframe` to generate deterministic suggestions from the current dataset view. Recommendation objects include an identifier, issue type, affected field/count/percentage, technique and alternatives, evidence, rule explanation, impact, risk, and an explicit manual-review flag. Suggestions are not calibrated probabilities or business validation.
+
+The API exposes `GET /data-prep/{dataset_id}/recommendations`, `GET /data-prep/{dataset_id}/duplicates?columns=field_a,field_b&limit=50`, `POST /data-prep/{dataset_id}/preview`, `PUT /data-prep/{dataset_id}/save`, `GET /data-prep/{dataset_id}/history`, `POST /data-prep/{dataset_id}/undo`, `POST /data-prep/{dataset_id}/reset`, and `GET /data-prep/{dataset_id}/export.csv`.
+
+Preview and saved definitions use the same `TransformationService` and are replayed from the original CSV. The upload is never rewritten. Supported operations include mean/median/mode/constant and optional KNN imputation, duplicate handling, safe type conversion with explicit failure approval, text normalization and category mappings, missing indicators, ordered fill, filters, sorting, clipping, rounding, scaling, log transforms, and outlier flags. Invalid columns, parameters, conversions, and unsupported steps return explicit errors. The full sequence is validated before save, so a failed step does not leave a partially saved history. Draft reordering is permitted, and preview/save validates the reordered sequence.
+
+KNN requires the optional `scikit-learn` package and is limited to 20,000 rows and 20 numeric features. Isolation Forest is also optional, uses at most 10,000 rows and 10 numeric features, median-fills its feature matrix, fixes `random_state=42` and `n_jobs=1`, defaults to `contamination="auto"`, and only creates an outlier flag. No ML package was added as a mandatory dependency. Category near-match suggestions use `difflib.SequenceMatcher` at a normalized ratio threshold of 0.88; they require a manual mapping and never merge categories automatically.
+
+CSV exports prefix a single quote to text cells whose first non-whitespace character is `=`, `+`, `-`, or `@`, reducing spreadsheet formula execution risk. Numeric typed fields retain their numeric representation. Exports use the existing in-memory row/cell limits.
+
 The database stores metadata; uploaded CSV files and generated reports remain in the backend storage directories. Keep them backed up separately. Existing CSV samples are preserved. A PostgreSQL database starts with no MSSQL records; transferring old MSSQL records requires access to the original database or a backup and a separately planned, verified data transfer.
 
 ## Troubleshooting

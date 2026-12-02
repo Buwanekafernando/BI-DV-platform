@@ -272,6 +272,19 @@ class DashboardCreate(BaseModel):
     charts: List[ChartConfig]
     layout: Optional[Dict]
 
+
+class DashboardRecommendationRequest(BaseModel):
+    dataset_view: str = "transformed"
+    industry: str = "general_business"
+    industry_label: Optional[str] = Field(default=None, max_length=80)
+    purpose: str = "executive_management"
+    objectives: List[str] = Field(default_factory=list)
+    audience: str = "senior_management"
+    audience_label: Optional[str] = Field(default=None, max_length=80)
+    detail: str = "balanced"
+    layout: str = "recommended"
+    theme: str = "Corporate Light"
+
 # ============= Data Prep & Modeling Schemas =============
 class TransformationStep(BaseModel):
     type: str  # rename, drop, type_convert, filter, sort, derived_column

@@ -151,7 +151,7 @@ function DataPreparation({ datasetId }) {
     ];
 
     return <main className="prep-workspace">
-        <header className="prep-header"><div><span className="prep-eyebrow">BOC · DATA WORKSPACE</span><h1>Data preparation</h1><p>Review detected issues, preview changes, and save only the transformations you approve.</p></div><div className="prep-version">Source data preserved</div></header>
+        <header className="prep-header"><div><span className="prep-eyebrow">DATA WORKSPACE</span><h1>Data preparation</h1><p>Review detected issues, preview changes, and save only the transformations you approve.</p></div><div className="prep-version">Source data preserved</div></header>
         {error && <div className="prep-alert prep-error" role="alert">{error}</div>}{success && <div className="prep-alert prep-success" role="status">{success}</div>}
         <nav className="prep-nav" aria-label="Preparation sections">{sections.map(([key, label]) => <button key={key} className={activeSection === key ? "active" : ""} onClick={() => setActiveSection(key)}>{label}</button>)}</nav>
         {loading && <div className="prep-loading" role="status">Analyzing dataset…</div>}

@@ -68,6 +68,8 @@ def apply_filters(df: pd.DataFrame, filters: List[FilterCondition]) -> pd.DataFr
                 filtered_df = filtered_df[filtered_df[column] <= value]
             elif operator == "in":
                 filtered_df = filtered_df[filtered_df[column].isin(value)]
+            elif operator == "contains":
+                filtered_df = filtered_df[filtered_df[column].astype("string").str.contains(str(value), case=False, regex=False, na=False)]
             elif operator == "between":
                 if not isinstance(value, list) or len(value) != 2:
                     raise ValueError("Between operator requires a list of two values")

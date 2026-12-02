@@ -22,9 +22,11 @@ The API runs at `http://127.0.0.1:8000`; interactive documentation is at `/docs`
 ## Frontend setup
 
 1. Copy `frontend/.env.example` to `frontend/.env.local` and configure `VITE_API_BASE_URL` if the API is not at its default address.
-2. From `frontend`, run `npm install` and `npm run dev`.
+2. From `frontend`, run `npm install` and `npm.cmd run dev` (the Windows command used in the development environment).
 
-Vite prints the local frontend address. `npm run build` creates a production build and `npm run lint` runs ESLint.
+Vite prints the local frontend address. `npm.cmd run build` creates a production build and `npm.cmd run lint` runs ESLint.
+
+The interface uses a neutral enterprise brand by default. Optional deployment-level branding can be configured in `frontend/.env.local` with `VITE_APP_NAME`, `VITE_COMPANY_NAME`, `VITE_BRAND_PRIMARY`, `VITE_BRAND_ACCENT`, and `VITE_COMPANY_LOGO_URL`. Logo URLs are limited by the frontend to HTTPS PNG, JPEG, or WebP, or a base64 raster data URL up to 2 MB. SVG and HTML logos are not accepted. Dashboard themes, including BOC Banking, are selected and saved per dashboard.
 
 ## Data and generated files
 
@@ -34,4 +36,10 @@ The PostgreSQL database contains no migrated MSSQL records. Transferring old rec
 
 ## Current scope
 
-The repository is an active development project. Some advanced analytics, sharing, and report-generation paths are incomplete; consult the implementation before relying on those features in production.
+The dashboard workspace supports guided and manual creation, dataset-driven blueprints, saved themes/layouts/filters, and dashboard-based report recommendations. Report recommendations are blueprints only; report generation is planned for Phase 5. Existing share behavior remains unchanged.
+
+## Dashboard workspace (Phase 4)
+
+Use **Create dashboard** to open the guided wizard or select Manual canvas. The wizard profiles the selected authorized dataset view, applies deterministic preference-aware chart ranking, and presents editable component suggestions before opening an unsaved dashboard draft. The draft is only persisted when **Save dashboard** is selected. Themes, layout, purpose, filters, and branding metadata are versioned inside the existing dashboard JSON fields; no database schema change is required. Existing dashboard layout JSON remains readable.
+
+The API adds `POST /dashboards/recommendations/{dataset_id}` for in-memory blueprints, `POST /dashboards/{dashboard_id}/duplicate`, and `GET /dashboards/{dashboard_id}/report-recommendations`. These endpoints require authentication and ownership checks. Report recommendation responses are blueprint metadata only; no PDF, Excel, or report files are generated in Phase 4.

@@ -18,11 +18,17 @@ class ChartRecommender:
     SCORE_WEIGHTS = {"type_compatibility": 30, "objective_compatibility": 25, "readability": 20, "missing_impact": 10, "observations": 10, "backend_support": 5}
 
     @classmethod
-    def recommend(cls, frame: pd.DataFrame, *, objective: str | None = None, measures: list[dict] | None = None) -> dict[str, Any]:
+    def recommend(cls, frame: pd.DataFrame, *, objective: str | None = None, objectives: list[str] | None = None,
+                  measures: list[dict] | None = None, profile: dict[str, Any] | None = None) -> dict[str, Any]:
         if objective and objective not in cls.OBJECTIVES:
             raise ValueError(f"Objective must be one of: {', '.join(sorted(cls.OBJECTIVES))}")
-        profile = DataProfiler.profile_dataframe(frame, category_limit=20, column_limit=None)
-        correlations = DataProfiler.correlation_analysis(frame, method="pearson") if len(profile["numeric_columns"]) >= 2 else None
+        if objective and objectives is not None:
+            raise ValueError("Pass either objective or objectives, not both")
+        requested = set(objectives) if objectives is not None else ({objective} if objective else cls.OBJECTIVES)
+        unknown = requested - cls.OBJECTIVES
+        if unknown: raise ValueError(f"Objectives must be selected from: {', '.join(sorted(cls.OBJECTIVES))}")
+        profile = profile or DataProfiler.profile_dataframe(frame, category_limit=20, column_limit=None)
+        correlations = DataProfiler.correlation_analysis(frame, method="pearson") if "identify_relationships" in requested and len(profile["numeric_columns"]) >= 2 else None
         columns = {item["name"]: item for item in profile["columns"]}
         dimensions = [name for name, item in columns.items() if item["semantic_type"] in {"categorical", "boolean", "datetime", "text"} and not item["is_constant"] and not item["is_potential_identifier"]]
         numeric = [name for name, item in columns.items() if item["semantic_type"] in {"integer", "decimal", "numeric_string"} and not item["is_constant"] and not item["is_potential_identifier"]]
@@ -64,7 +70,6 @@ class ChartRecommender:
                 "warnings": warnings or [], "configuration": config,
             })
 
-        requested = {objective} if objective else cls.OBJECTIVES
         if "compare_categories" in requested:
             for dimension in dimensions[:8]:
                 cardinality = columns[dimension]["unique_count"]

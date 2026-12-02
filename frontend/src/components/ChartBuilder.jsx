@@ -33,17 +33,22 @@ function BoxPlot({ data, color }) {
   return <div className="viz-scroll"><svg width={width} height={height} role="img" aria-label="Box plot"><line x1="40" x2={width - 15} y1={height - 44} y2={height - 44} stroke="#CBD5E1" />{data.map((d, i) => { const cx = 70 + i * 85; return <g key={d.category}><line x1={cx} x2={cx} y1={y(d.min)} y2={y(d.max)} stroke={color} strokeWidth="2"/><line x1={cx - 8} x2={cx + 8} y1={y(d.min)} y2={y(d.min)} stroke={color}/><line x1={cx - 8} x2={cx + 8} y1={y(d.max)} y2={y(d.max)} stroke={color}/><rect x={cx - 18} y={y(d.q3)} width="36" height={Math.max(2, y(d.q1) - y(d.q3))} fill={`${color}33`} stroke={color}/><line x1={cx - 18} x2={cx + 18} y1={y(d.median)} y2={y(d.median)} stroke={color} strokeWidth="2"/><text x={cx} y={height - 18} textAnchor="middle" fontSize="10" fill="#475569">{String(d.category).slice(0, 10)}</text></g>; })}</svg></div>;
 }
 
-function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: externalFilters, onInteract }) {
+function ChartBuilder({ datasetId, chartId, onUpdate, onDirty, initialConfig, filters: externalFilters, onInteract, dashboardMode = false, dashboardPalette, dashboardColors }) {
   const hydrated = useRef(false); const requestId = useRef(0); const canvasRef = useRef(null);
   const [fields, setFields] = useState([]); const [measures, setMeasures] = useState([]); const [search, setSearch] = useState("");
-  const [config, setConfig] = useState(() => ({ version: 1, chart_type: "bar", dataset_view: "transformed", aggregation: "avg", secondary_aggregation: "avg", x_axis: "", y_axis: "", series: "", title: "", subtitle: "", palette: "BOC Banking", colors: {}, filters: [], sort_order: "desc", top_n: 20, bins: 20, settings: {}, ...(initialConfig || {}) }));
+  const [config, setConfig] = useState(() => ({ version: 1, chart_type: "bar", dataset_view: "transformed", aggregation: "avg", secondary_aggregation: "avg", x_axis: "", y_axis: "", series: "", title: "", subtitle: "", palette: "Corporate Blue", colors: {}, filters: [], sort_order: "desc", top_n: 20, bins: 20, settings: {}, ...(initialConfig || {}) }));
   const [recommendations, setRecommendations] = useState([]); const [objective, setObjective] = useState(""); const [rows, setRows] = useState([]); const [warnings, setWarnings] = useState([]); const [metadata, setMetadata] = useState({});
   const [loading, setLoading] = useState(false); const [recommendationLoading, setRecommendationLoading] = useState(false); const [error, setError] = useState(""); const [activeTab, setActiveTab] = useState("recommendations");
   const [filterColumn, setFilterColumn] = useState(""); const [filterOperator, setFilterOperator] = useState("eq"); const [filterValue, setFilterValue] = useState(""); const [filterValue2, setFilterValue2] = useState("");
+  const [compact, setCompact] = useState(Boolean(dashboardMode));
 
   useEffect(() => {
     if (initialConfig && !hydrated.current) { setConfig(prev => ({ ...prev, ...initialConfig, series: initialConfig.series || initialConfig.sub_group || "", settings: { ...prev.settings, ...(initialConfig.settings || {}) }, colors: initialConfig.colors || {} })); hydrated.current = true; }
   }, [initialConfig]);
+
+  useEffect(() => {
+    if (!initialConfig?.palette && dashboardPalette) setConfig(previous => ({ ...previous, palette: dashboardPalette, custom_palette: dashboardPalette === "Custom" ? dashboardColors : previous.custom_palette }));
+  }, [dashboardPalette, dashboardColors, initialConfig?.palette]);
 
   useEffect(() => {
     if (!datasetId) return undefined;
@@ -66,14 +71,14 @@ function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: ex
 
   const effectiveFilters = useMemo(() => {
     const own = [...(config.filters || [])];
-    Object.entries(externalFilters || {}).forEach(([column, value]) => own.push({ column, operator: "eq", value }));
+    Object.entries(externalFilters || {}).forEach(([column, selection]) => own.push(selection && typeof selection === "object" && "operator" in selection ? { column, ...selection } : { column, operator: "eq", value: selection }));
     return own;
   }, [config.filters, externalFilters]);
 
   const refreshChart = useCallback(async (signal) => {
     if (!datasetId) return;
     const type = config.chart_type;
-    if (type !== "heatmap" && type !== "table" && !config.y_axis) { setRows([]); setMetadata({}); return; }
+    if (type !== "heatmap" && type !== "table" && !(type === "kpi" && config.kpi_metric === "row_count") && !config.y_axis) { setRows([]); setMetadata({}); return; }
     if (DIMENSION_CHARTS.has(type) && !["kpi", "gauge"].includes(type) && !config.x_axis) { setRows([]); setMetadata({}); return; }
     const current = ++requestId.current; setLoading(true); setError("");
     try {
@@ -92,9 +97,9 @@ function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: ex
     onUpdate({ ...config, sub_group: config.series || "", secondary_y_axis: config.secondary_y_axis || "" }, chartId);
   }, [config, onUpdate, chartId]);
 
-  const update = (key, value) => setConfig(prev => ({ ...prev, [key]: value }));
-  const updateSetting = (key, value) => setConfig(prev => ({ ...prev, settings: { ...prev.settings, [key]: value } }));
-  const palette = CHART_THEMES[config.palette] || CHART_THEMES["BOC Banking"];
+  const update = (key, value) => { onDirty?.(); setConfig(prev => ({ ...prev, [key]: value })); };
+  const updateSetting = (key, value) => { onDirty?.(); setConfig(prev => ({ ...prev, settings: { ...prev.settings, [key]: value } })); };
+  const palette = config.palette === "Custom" && config.custom_palette?.length ? config.custom_palette : (CHART_THEMES[config.palette] || CHART_THEMES["Corporate Blue"]);
   const visibleFields = fields.filter(field => field.name.toLowerCase().includes(search.toLowerCase()));
   const isTable = ["table", "summary_table", "pivot_table"].includes(config.chart_type);
   const numberFieldOptions = fields.filter(field => ["integer", "decimal", "numeric_string"].includes(field.semantic_type));
@@ -115,6 +120,7 @@ function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: ex
   const fieldSelect = (label, key, choices = fields) => <label className="viz-control"><span>{label}</span><select value={config[key] || ""} onChange={event => update(key, event.target.value)}><option value="">Select field</option>{choices.map(field => <option key={field.name} value={field.name}>{field.name}</option>)}</select></label>;
 
   const applyRecommendation = recommendation => {
+    onDirty?.();
     setConfig(prev => ({ ...prev, ...(recommendation.configuration || {}), title: recommendation.suggested_title || prev.title, series: recommendation.series || "", colors: prev.colors || {} }));
     setActiveTab("configure");
   };
@@ -153,7 +159,7 @@ function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: ex
       const size = Math.max(2, Math.round(Math.sqrt(rows.length)));
       return <div className="viz-heatmap" style={{ gridTemplateColumns: `repeat(${size}, minmax(48px, 1fr))` }}>{rows.map((cell, i) => { const intensity = Math.min(1, Math.abs(cell.value || 0)); const positive = (cell.value || 0) >= 0; const backgroundColor = positive ? `rgba(13,148,136,${0.1 + intensity * 0.8})` : `rgba(190,24,93,${0.1 + intensity * 0.8})`; return <div key={`${cell.x}-${cell.y}-${i}`} title={`${cell.x} × ${cell.y}: ${Number(cell.value).toFixed(3)}`} style={{ backgroundColor, color: intensity > .55 ? "white" : "#0F172A" }}>{Number(cell.value).toFixed(2)}<small>{cell.x} / {cell.y}</small></div>; })}</div>;
     }
-    if (["kpi", "gauge"].includes(type)) { const value = rows[0]?.value; const target = rows[0]?.target ?? Number(config.target_value || 0); const pct = target > 0 ? Math.max(0, Math.min(100, value / target * 100)) : 0; return <div className="viz-kpi"><div className="viz-kpi-value">{formatValue(value, config.format)}</div><span>{config.aggregation} of {measureLabel}</span>{type === "gauge" && <div className="viz-gauge"><div style={{ width: `${pct}%` }} /></div>}{type === "gauge" && <small>{target ? `${pct.toFixed(1)}% of user-defined target` : "Configure a positive target value"}</small>}</div>; }
+    if (["kpi", "gauge"].includes(type)) { const value = rows[0]?.value; const target = rows[0]?.target ?? Number(config.target_value || 0); const pct = target > 0 ? Math.max(0, Math.min(100, value / target * 100)) : 0; return <div className="viz-kpi"><div className="viz-kpi-value">{formatValue(value, config.format)}</div><span>{config.kpi_metric === "row_count" ? "records" : `${config.aggregation} of ${measureLabel || "selected measure"}`}</span>{type === "gauge" && <div className="viz-gauge"><div style={{ width: `${pct}%` }} /></div>}{type === "gauge" && <small>{target ? `${pct.toFixed(1)}% of user-defined target` : "Configure a positive target value"}</small>}</div>; }
     if (type === "pie" || type === "donut") return <ResponsiveContainer width="100%" height="100%"><PieChart><Tooltip content={formattedTooltip}/><Legend verticalAlign={config.legend?.position === "top" ? "top" : "bottom"} /> <Pie data={rows} dataKey="value" nameKey="category" innerRadius={type === "donut" ? "52%" : 0} outerRadius="76%" label={Boolean(config.data_labels?.visible)} onClick={point => onInteract?.(config.x_axis, point.category)}>{rows.map((row, i) => <Cell key={`${row.category}-${i}`} fill={config.colors?.[String(row.category)] || palette[i % palette.length]}/>)}</Pie></PieChart></ResponsiveContainer>;
     if (type === "treemap") return <ResponsiveContainer width="100%" height="100%"><Treemap data={rows.map(row => ({ ...row, name: row.category, size: Math.max(0, row.value) }))} dataKey="size" stroke="#fff" content={<TreemapCell palette={palette}/>} /></ResponsiveContainer>;
     if (type === "funnel") return <ResponsiveContainer width="100%" height="100%"><FunnelChart><Tooltip content={formattedTooltip}/><Funnel data={rows} dataKey="value" nameKey="category">{rows.map((row, i) => <Cell key={row.category} fill={config.colors?.[String(row.category)] || palette[i % palette.length]}/>)}<LabelList dataKey="category" position="right"/></Funnel></FunnelChart></ResponsiveContainer>;
@@ -172,8 +178,17 @@ function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: ex
     return <ResponsiveContainer width="100%" height="100%"><Chart data={rows} layout={horizontal ? "vertical" : "horizontal"} onClick={event => { const row = event?.activePayload?.[0]?.payload; if (row && config.x_axis) onInteract?.(config.x_axis, row.category); }}>{common}{keys.map(key => <Bar key={key} dataKey={key} fill={colorFor(key)} name={key === "value" ? measureLabel : key} stackId={type === "stacked_bar" || type === "stacked_bar_100" ? "stack" : undefined} onClick={event => config.x_axis && onInteract?.(config.x_axis, event?.category)}>{(type === "bar" || type === "horizontal_bar") && rows.map(row => <Cell key={`${row.category}-${key}`} fill={conditionalColor(row[key], row.category)}/>)}{config.data_labels?.visible && <LabelList dataKey={key} position={horizontal ? "right" : "top"}/>}</Bar>)}</Chart></ResponsiveContainer>;
   };
 
+  if (dashboardMode && compact) return <div className="dashboard-chart-compact">
+    <div ref={canvasRef} className="viz-canvas dashboard-viz-canvas" style={{ background: config.settings?.background || "var(--dash-surface, #fff)", color: config.settings?.font_color || "var(--dash-text, #0F172A)" }}>
+      <div className="viz-canvas-title"><div><h3>{config.title || "Chart"}</h3>{config.subtitle && <p>{config.subtitle}</p>}</div><span>{chartLabel}</span></div>
+      {loading ? <div className="viz-state">Loading chart data…</div> : error ? <div className="viz-state viz-error">{error}</div> : !rows.length ? <div className="viz-state">No chart data is available for this configuration.</div> : <div className="viz-renderer">{renderChart()}</div>}
+      {warnings.map(warning => <div className="viz-inline-warning" key={warning}>{warning}</div>)}
+    </div>
+    <button className="dashboard-chart-edit" onClick={() => { setCompact(false); setActiveTab("configure"); }}>Edit visualization</button>
+  </div>;
+
   return <div className="visualization-studio">
-    <header className="viz-header"><div><div className="viz-eyebrow">BOC DATA ANALYTICS</div><h2>{config.title || "Visualization Studio"}</h2><p>Explore data, compare chart options and configure an analysis.</p></div><div className="viz-header-actions"><select aria-label="Dataset version" value={config.dataset_view} onChange={event => update("dataset_view", event.target.value)}><option value="transformed">Approved transformed data</option><option value="original">Original uploaded data</option></select><button type="button" onClick={exportCsv} disabled={!rows.length}>Export data CSV</button><button type="button" onClick={exportSvg} disabled={!rows.length || isTable}>Export SVG</button><button type="button" onClick={exportPng} disabled={!rows.length}>Export PNG</button></div></header>
+    <header className="viz-header"><div><div className="viz-eyebrow">DATA VISUALIZATION STUDIO</div><h2>{config.title || "Visualization Studio"}</h2><p>Explore data, compare chart options and configure an analysis.</p></div><div className="viz-header-actions"><select aria-label="Dataset version" value={config.dataset_view} onChange={event => update("dataset_view", event.target.value)}><option value="transformed">Approved transformed data</option><option value="original">Original uploaded data</option></select><button type="button" onClick={exportCsv} disabled={!rows.length}>Export data CSV</button><button type="button" onClick={exportSvg} disabled={!rows.length || isTable}>Export SVG</button><button type="button" onClick={exportPng} disabled={!rows.length}>Export PNG</button></div></header>
     <div className="viz-studio-grid">
       <aside className="viz-panel viz-fields"><div className="viz-panel-head"><h3>Fields</h3><span>{fields.length} columns</span></div><input aria-label="Search dataset fields" placeholder="Search fields" value={search} onChange={event => setSearch(event.target.value)}/><div className="viz-field-list">{visibleFields.map(field => <button type="button" className="viz-field" key={field.name} onClick={() => update(["categorical", "boolean", "datetime", "text"].includes(field.semantic_type) ? "x_axis" : "y_axis", field.name)}><span className="viz-field-icon">{["integer", "decimal", "numeric_string"].includes(field.semantic_type) ? "#" : field.semantic_type === "datetime" ? "◷" : "Aa"}</span><span><strong>{field.name}</strong><small>{field.semantic_type} · {field.unique_count ?? 0} unique</small></span></button>)}{measures.map(measure => <button type="button" className="viz-field viz-measure" key={measure.name} onClick={() => update("y_axis", measure.name)}><span className="viz-field-icon">ƒx</span><span><strong>{measure.name}</strong><small>Calculated measure</small></span></button>)}</div></aside>
       <main className="viz-main">

@@ -5,7 +5,7 @@ import DatasetList from "./components/DatasetList";
 import DashboardList from './components/DashboardList';
 
 import Login from './components/Login';
-import boclogo from './assets/boclogo.png';
+import { BRANDING } from "./config/branding";
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/useAuth';
 
@@ -39,12 +39,12 @@ function MainApp() {
 
   // Modern BI Layout
   return (
-    <div className="app-container">
+    <div className="app-container" style={{ "--color-tertiary-blue": BRANDING.primaryColor, "--color-primary-amber": BRANDING.accentColor }}>
       {/* Top Header */}
       <header className="app-header" style={{ justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center' }}>
-          <img src={boclogo} alt="BOC Logo" className="header-logo" />
-          <h1 className="header-title">BOC BI Analytics</h1>
+          {BRANDING.logoUrl ? <img src={BRANDING.logoUrl} alt={`${BRANDING.companyName} logo`} className="header-logo" /> : <span className="brand-monogram" aria-hidden="true">{BRANDING.companyName.slice(0, 2).toUpperCase()}</span>}
+          <h1 className="header-title">{BRANDING.applicationName}</h1>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-lg)' }}>
           <span style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>Welcome, <strong>{user.username || user.email}</strong></span>
@@ -101,9 +101,9 @@ function MainApp() {
             {!datasetId ? (
               <div className="welcome-section">
                 <div className="card" style={{ maxWidth: '900px', margin: '0 auto', textAlign: 'center', padding: '4rem var(--spacing-lg)' }}>
-                  <h1 style={{ fontSize: '2.5rem', color: 'var(--color-secondary-maroon)', marginBottom: 'var(--spacing-md)' }}>BOC Analytics Platform</h1>
+                  <h1 style={{ fontSize: '2.5rem', color: 'var(--color-secondary-maroon)', marginBottom: 'var(--spacing-md)' }}>{BRANDING.companyName}</h1>
                   <p style={{ color: 'var(--color-text-muted)', fontSize: '1.15rem', marginBottom: '3rem', maxWidth: '600px', margin: '0 auto 3rem' }}>
-                    Unlock insights from your financial data with our secure, high-performance business intelligence system.
+                    Explore your data, understand its quality, and build business dashboards from the datasets your team uploads.
                   </p>
 
                   <div style={{ textAlign: 'left', marginBottom: 'var(--spacing-xl)' }}>

@@ -62,7 +62,7 @@ npm install
 npm run dev
 ```
 
-Vite prints the local frontend address. Set `VITE_API_BASE_URL` in `frontend/.env.local` if the API uses a different address. Run `npm run build` and `npm run lint` for frontend checks.
+Vite prints the local frontend address. Set `VITE_API_BASE_URL` in `frontend/.env.local` if the API uses a different address. On the company Windows development laptop, run `npm.cmd run dev`; run `npm.cmd run build` and `npm.cmd run lint` for frontend checks.
 
 ## Configuration and data
 
@@ -109,3 +109,9 @@ The database stores metadata; uploaded CSV files and generated reports remain in
 - `permission denied`: grant the application role database connect and schema/table creation privileges for this development setup.
 - Driver import error: activate the backend virtual environment and install `requirements.txt`; the project uses SQLAlchemy 2.x and psycopg 3.
 - Tables are missing: run the guarded `init_db.py` command against the verified target database.
+
+## Dashboard builder
+
+Dashboard recommendation endpoint: `POST /dashboards/recommendations/{dataset_id}`. The request includes `dataset_view`, `industry`, `purpose`, `objectives`, `audience`, `detail`, `layout`, and `theme`. It returns a versioned, unsaved blueprint with dataset summary, KPI/chart suggestions, explanations, evidence, warnings, and placements. Saving continues through `POST /dashboards/` or `PUT /dashboards/{dashboard_id}`, using the existing `charts`, `filters`, and `layout` JSON columns. Older `layout: {columns: ...}` values remain readable.
+
+Dashboard management adds `POST /dashboards/{dashboard_id}/duplicate`; report recommendations are read with `GET /dashboards/{dashboard_id}/report-recommendations`. Both remain owner-scoped. Report recommendations do not generate or persist reports; Phase 5 owns report generation.

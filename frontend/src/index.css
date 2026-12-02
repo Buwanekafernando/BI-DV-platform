@@ -1,11 +1,8 @@
 :root {
-  /* Official BOC Color Palette */
-  --color-primary-amber: #F8C301;
-  /* Key highlights and selected states */
-  --color-secondary-maroon: #651D32;
-  /* Strong action elements and headers */
-  --color-tertiary-blue: #004F71;
-  /* Main accent for buttons, links, active nav */
+  /* Neutral enterprise defaults; BOC remains selectable as a dashboard theme. */
+  --color-primary-amber: #2563EB;
+  --color-secondary-maroon: #172033;
+  --color-tertiary-blue: #1E3A8A;
 
   /* Neutral Palette */
   --color-black: #000000;

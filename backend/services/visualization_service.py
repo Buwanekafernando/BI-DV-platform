@@ -166,6 +166,8 @@ class VisualizationService:
             raise VisualizationError(f"{chart_type.replace('_', ' ').title()} requires a dimension field")
 
         if chart_type in {"kpi", "gauge"}:
+            if chart_type == "kpi" and config.get("kpi_metric") == "row_count" and y is None:
+                return {"chart_type": chart_type, "columns": ["value"], "data": [{"value": int(len(df))}], "warnings": [], "metadata": {"measure": "row_count", "aggregation": "count_rows"}}
             if is_aggregate_measure:
                 values = cls._evaluate_aggregate_measure(df, measure_definition["formula"], [])
                 value = _finite(values["value"].iloc[0]) if not values.empty else None

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../context/useAuth";
-import boclogo from '../assets/boclogo.png';
+import { BRANDING } from "../config/branding";
+import "./LoginBrand.css";
 
 function Login() {
     const { login, register } = useAuth();
@@ -40,9 +41,9 @@ function Login() {
         }}>
             <div className="card" style={{ width: "400px", padding: "40px", boxShadow: "var(--shadow-lg)" }}>
                 <div style={{ textAlign: "center", marginBottom: "30px" }}>
-                    <img src={boclogo} alt="BOC Logo" style={{ height: "60px", marginBottom: "15px" }} />
+                    {BRANDING.logoUrl ? <img src={BRANDING.logoUrl} alt={`${BRANDING.companyName} logo`} style={{ maxWidth: "180px", maxHeight: "60px", objectFit: "contain", marginBottom: "15px" }} /> : <div className="brand-monogram login-brand-monogram" aria-hidden="true">{BRANDING.companyName.slice(0, 2).toUpperCase()}</div>}
                     <h2 style={{ color: "var(--color-secondary)" }}>{isLogin ? "Welcome Back" : "Create Account"}</h2>
-                    <p style={{ color: "var(--color-text-muted)" }}>BOC Business Intelligence Platform</p>
+                    <p style={{ color: "var(--color-text-muted)" }}>{BRANDING.applicationName}</p>
                 </div>
 
                 <div style={{ display: "flex", marginBottom: "20px", borderBottom: "1px solid var(--border-color)" }}>

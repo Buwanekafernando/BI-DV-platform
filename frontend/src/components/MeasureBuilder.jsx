@@ -1,245 +1,189 @@
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../services/api";
+import "./MeasureBuilder.css";
 
-function MeasureBuilder({ datasetId }) {
+function MeasureBuilder({ datasetId, datasetName }) {
     const [measures, setMeasures] = useState([]);
     const [name, setName] = useState("");
     const [formula, setFormula] = useState("");
     const [category, setCategory] = useState("General");
+    const [description, setDescription] = useState("");
+    const [editingIndex, setEditingIndex] = useState(null);
     const [previewData, setPreviewData] = useState(null);
     const [loading, setLoading] = useState(false);
-    const [infoLoading, setInfoLoading] = useState(false);
+    const [infoLoading, setInfoLoading] = useState(Boolean(datasetId));
+    const [columnsLoading, setColumnsLoading] = useState(Boolean(datasetId));
     const [error, setError] = useState("");
+    const [fieldError, setFieldError] = useState("");
     const [success, setSuccess] = useState("");
     const [columns, setColumns] = useState([]);
+    const [fieldSearch, setFieldSearch] = useState("");
+    const [loadedDatasetName, setLoadedDatasetName] = useState("");
+    const [datasetView, setDatasetView] = useState("transformed");
+    const dataRequest = useRef(null);
 
-    const loadData = useCallback(async () => {
-        if (!datasetId) return;
-        setInfoLoading(true);
-        setError("");
+    const visibleColumns = columns.filter(column => column.name.toLowerCase().includes(fieldSearch.toLowerCase()));
+
+    const loadDataset = useCallback(async (signal) => {
+        if (!datasetId) {
+            setMeasures([]); setLoadedDatasetName(""); setInfoLoading(false);
+            return;
+        }
+        setInfoLoading(true); setError("");
         try {
-            const dsRes = await api.get(`/datasets/${datasetId}`);
-            if (dsRes.data.measures) {
-                setMeasures(JSON.parse(dsRes.data.measures));
+            const response = await api.get(`/datasets/${datasetId}`, { signal });
+            if (signal?.aborted) return;
+            setLoadedDatasetName(response.data.name || "");
+            try {
+                const saved = response.data.measures ? JSON.parse(response.data.measures) : [];
+                if (!Array.isArray(saved)) throw new Error("Saved measures must be a list.");
+                setMeasures(saved);
+            } catch (parseError) {
+                setMeasures([]);
+                setError(`Saved calculated measures could not be read: ${parseError.message}`);
             }
-            const profRes = await api.get(`/datasets/${datasetId}/profile`);
-            setColumns(profRes.data.columns || []);
-        } catch (error) {
-            console.error("Failed to load info", error);
-            setError(error.response?.data?.detail || "Failed to load dataset details. The file might be missing or corrupted.");
+        } catch (requestError) {
+            if (requestError.name !== "CanceledError" && requestError.name !== "AbortError") {
+                setError(requestError.response?.data?.detail || "Dataset details could not be loaded. Retry the request.");
+            }
         } finally {
-            setInfoLoading(false);
+            if (!signal?.aborted) setInfoLoading(false);
         }
     }, [datasetId]);
 
-    useEffect(() => {
-        loadData();
-    }, [loadData]);
-
-    const fetchPreview = async (currentMeasures) => {
-        setLoading(true);
-        setError("");
+    const loadColumns = useCallback(async (signal) => {
+        if (!datasetId) {
+            setColumns([]); setColumnsLoading(false);
+            return;
+        }
+        setColumns([]); setColumnsLoading(true); setFieldError("");
         try {
-            const res = await api.post(`/data-modeling/${datasetId}/preview`, { measures: currentMeasures });
-            setPreviewData(res.data);
-        } catch (err) {
-            setError(err.response?.data?.detail || "Failed to preview measures. Check your formulas.");
+            const response = await api.get(`/datasets/${datasetId}/profile`, { params: { view: datasetView }, signal });
+            if (!signal?.aborted) setColumns(response.data.columns || []);
+        } catch (requestError) {
+            if (requestError.name !== "CanceledError" && requestError.name !== "AbortError") {
+                setFieldError(requestError.response?.data?.detail || "Dataset columns could not be loaded. Retry the profile request.");
+            }
         } finally {
-            setLoading(false);
+            if (!signal?.aborted) setColumnsLoading(false);
         }
+    }, [datasetId, datasetView]);
+
+    useEffect(() => {
+        setMeasures([]); setLoadedDatasetName(""); setPreviewData(null); setName(""); setFormula(""); setEditingIndex(null); setFieldSearch("");
+        const controller = new AbortController();
+        void loadDataset(controller.signal);
+        return () => controller.abort();
+    }, [loadDataset]);
+
+    useEffect(() => {
+        setColumns([]); setPreviewData(null);
+        const controller = new AbortController();
+        void loadColumns(controller.signal);
+        return () => controller.abort();
+    }, [loadColumns]);
+
+    const fetchPreview = useCallback(async (currentMeasures, view = datasetView) => {
+        if (!datasetId) { setError("Select a dataset before previewing calculated measures."); return false; }
+        dataRequest.current?.abort();
+        const controller = new AbortController();
+        dataRequest.current = controller;
+        setLoading(true); setError(""); setSuccess("");
+        try {
+            const response = await api.post(`/data-modeling/${datasetId}/preview`, { measures: currentMeasures, view }, { signal: controller.signal });
+            if (controller.signal.aborted) return false;
+            if (!Array.isArray(response.data?.columns) || !Array.isArray(response.data?.data)) {
+                throw new Error("The preview response did not contain a valid tabular result.");
+            }
+            setPreviewData(response.data);
+            return true;
+        } catch (requestError) {
+            if (requestError.name !== "CanceledError" && requestError.name !== "AbortError") {
+                setError(requestError.response?.data?.detail || requestError.message || "Measure preview failed. Review the formula and field types.");
+            }
+            return false;
+        } finally {
+            if (!controller.signal.aborted) setLoading(false);
+        }
+    }, [datasetId, datasetView]);
+
+    const insertColumn = (columnName) => {
+        const token = /^[A-Za-z_][A-Za-z0-9_]*$/.test(columnName) ? columnName : `\`${columnName.replaceAll("`", "")}\``;
+        setFormula(current => {
+            const trimmed = current.trimEnd();
+            const needsSpace = /[\w)]$/.test(trimmed) || trimmed.endsWith("`");
+            return `${current}${needsSpace ? " " : ""}${token}`;
+        });
+        setPreviewData(null); setError("");
     };
 
-    const addMeasure = () => {
-        if (!name || !formula) {
-            setError("Please provide both name and formula.");
-            return;
-        }
-        if (measures.some(m => m.name === name)) {
-            setError(`Measure with name '${name}' already exists.`);
-            return;
-        }
-        if (columns.some(c => c.name === name)) {
-            setError(`A raw column named '${name}' already exists.`);
-            return;
-        }
-
-        const newMeasures = [...measures, { name, formula, category }];
-        setMeasures(newMeasures);
-        setName("");
-        setFormula("");
-        setError("");
+    const submitMeasure = async () => {
+        const cleanName = name.trim();
+        const cleanFormula = formula.trim();
+        if (!cleanName || !cleanFormula) { setError("Enter both a measure name and a formula."); return; }
+        if (cleanName.length > 120) { setError("Measure names must be 120 characters or fewer."); return; }
+        if (columns.some(column => column.name === cleanName)) { setError("A raw dataset column already uses this name."); return; }
+        if (measures.some((measure, index) => measure.name === cleanName && index !== editingIndex)) { setError(`A measure named “${cleanName}” already exists.`); return; }
+        const candidate = { name: cleanName, formula: cleanFormula, category, description: description.trim() || undefined };
+        const proposed = editingIndex === null ? [...measures, candidate] : measures.map((measure, index) => index === editingIndex ? candidate : measure);
+        if (!await fetchPreview(proposed)) return;
+        setMeasures(proposed); setName(""); setFormula(""); setCategory("General"); setDescription(""); setEditingIndex(null);
+        setSuccess("Formula validated against the selected dataset view. Save measures to make them available to charts.");
     };
 
-    const removeMeasure = (index) => {
-        const newMeasures = measures.filter((_, i) => i !== index);
-        setMeasures(newMeasures);
+    const editMeasure = (index) => {
+        const measure = measures[index];
+        setEditingIndex(index); setName(measure.name); setFormula(measure.formula); setCategory(measure.category || "General"); setDescription(measure.description || "");
+        setPreviewData(null); setError(""); setSuccess("");
+    };
+
+    const removeMeasure = async (index) => {
+        const proposed = measures.filter((_, itemIndex) => itemIndex !== index);
+        if (!await fetchPreview(proposed)) return;
+        setMeasures(proposed);
+        if (editingIndex === index) { setEditingIndex(null); setName(""); setFormula(""); setDescription(""); }
+        setSuccess("Measure removed from the draft. Save to update the dataset definition.");
     };
 
     const saveMeasures = async () => {
-        setLoading(true);
-        setError("");
-        setSuccess("");
+        if (!await fetchPreview(measures)) return;
+        setLoading(true); setError(""); setSuccess("");
         try {
-            await api.put(`/data-modeling/${datasetId}/save`, { measures: measures });
-            setSuccess("Measures saved successfully!");
-        } catch (err) {
-            setError(err.response?.data?.detail || "Failed to save measures.");
-        } finally {
-            setLoading(false);
-        }
+            await api.put(`/data-modeling/${datasetId}/save`, { measures, view: datasetView });
+            setSuccess("Measures saved. They are now available in chart and dashboard field selectors.");
+        } catch (requestError) {
+            setError(requestError.response?.data?.detail || "Measures could not be saved. The previous saved definitions remain in place.");
+        } finally { setLoading(false); }
     };
 
+    if (!datasetId) return <section className="page-container card measure-empty-state"><h1>Data modeling</h1><p>Select an authorized dataset from the application header to load its fields and measures.</p></section>;
+
     return (
-        <div className="page-container">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--spacing-lg)' }}>
-                <h1 className="header-title" style={{ textTransform: 'none', color: 'var(--color-secondary-maroon)' }}>Measure & Modeling Builder</h1>
-                <div style={{ display: 'flex', gap: 'var(--spacing-md)' }}>
-                    <button onClick={() => fetchPreview(measures)} disabled={loading} className="btn btn-secondary">
-                        {loading ? "Evaluating..." : "Run Preview"}
-                    </button>
-                    <button onClick={saveMeasures} disabled={loading} className="btn btn-primary">
-                        {loading ? "Saving..." : "Save Measures"}
-                    </button>
-                </div>
-            </div>
+        <section className="page-container measure-workspace">
+            <header className="measure-header"><div><span className="eyebrow">DATA MODELING</span><h1>Measure &amp; Modeling Builder</h1><p>Dataset: <strong>{datasetName || loadedDatasetName || datasetId}</strong>. Formulas use a restricted arithmetic and aggregate evaluator.</p></div><div className="measure-header-controls"><label>Dataset view<select aria-label="Measure dataset view" value={datasetView} onChange={event => setDatasetView(event.target.value)}><option value="transformed">Current transformed view</option><option value="original">Original uploaded data</option></select></label><button onClick={() => fetchPreview(measures)} disabled={loading || infoLoading} className="btn btn-secondary">{loading ? "Evaluating…" : "Run preview"}</button><button onClick={saveMeasures} disabled={loading || infoLoading || columnsLoading} className="btn btn-primary">Save measures</button></div></header>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 'var(--spacing-lg)' }}>
-                <div className="left-panel">
-                    <div className="card">
-                        <h3>Define New Measure</h3>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--spacing-md)", marginBottom: 'var(--spacing-md)' }}>
-                            <div className="form-group">
-                                <label className="form-label">Measure Name</label>
-                                <input type="text" className="form-input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Total_Profit" />
-                            </div>
-                            <div className="form-group">
-                                <label className="form-label">Category</label>
-                                <select className="form-input" value={category} onChange={e => setCategory(e.target.value)}>
-                                    <option value="General">General</option>
-                                    <option value="Financial">Financial</option>
-                                    <option value="Marketing">Marketing</option>
-                                    <option value="Operations">Operations</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div className="form-group">
-                            <label className="form-label">Formula (e.g. Sales * 0.1  OR  SUM(Profit) / SUM(Sales))</label>
-                            <textarea
-                                className="form-input"
-                                style={{ height: '80px', fontFamily: 'monospace' }}
-                                value={formula}
-                                onChange={e => setFormula(e.target.value)}
-                                placeholder="Use column names directly. Supports SUM(), AVG(), COUNT(), MIN(), MAX()"
-                            />
-                        </div>
-                        <button className="btn btn-primary" style={{ width: '100%', marginTop: 'var(--spacing-md)' }} onClick={addMeasure}>Add Measure to Definition</button>
+            {error && <div className="message-box message-error" role="alert">{error}</div>}{fieldError && <div className="message-box message-error" role="alert">{fieldError}<button className="btn btn-secondary" onClick={() => loadColumns()}>Retry columns</button></div>}{success && <div className="message-box message-success" role="status">{success}</div>}
 
-                        <div style={{ marginTop: 'var(--spacing-lg)', padding: 'var(--spacing-md)', background: '#F3F4F6', borderRadius: 'var(--radius-md)' }}>
-                            <p className="form-label" style={{ fontSize: '0.75rem', marginBottom: 'var(--spacing-sm)' }}>AVAILABLE RAW COLUMNS</p>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--spacing-xs)' }}>
-                                {infoLoading ? (
-                                    <span style={{ fontSize: '0.8rem', fontStyle: 'italic' }}>Loading columns...</span>
-                                ) : columns.length > 0 ? (
-                                    columns.map(c => (
-                                        <span key={c.name} className="badge" style={{ cursor: 'pointer' }} onClick={() => setFormula(f => f + c.name)}>{c.name}</span>
-                                    ))
-                                ) : (
-                                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>No columns available.</span>
-                                )}
-                            </div>
-                        </div>
+            <div className="measure-context"><strong>{columnsLoading ? "Loading dataset columns…" : `${columns.length} fields available`}</strong><span>Column list and preview use the {datasetView} dataset view.</span>{infoLoading && <span role="status">Loading saved measures…</span>}</div>
+            <div className="measure-layout">
+                <div className="measure-editor card">
+                    <h2>{editingIndex === null ? "Create a calculated measure" : "Edit calculated measure"}</h2>
+                    <div className="measure-form-grid">
+                        <label>Measure name<input value={name} onChange={event => setName(event.target.value)} placeholder="Descriptive measure name" maxLength={120} /></label>
+                        <label>Category<select value={category} onChange={event => setCategory(event.target.value)}><option>General</option><option>Financial</option><option>Marketing</option><option>Operations</option></select></label>
                     </div>
-
-                    {error && <div className="message-box message-error">{error}</div>}
-                    {success && <div className="message-box message-success">{success}</div>}
+                    <label>Description (optional)<input value={description} onChange={event => setDescription(event.target.value)} placeholder="Explain what this measure represents" /></label>
+                    <label>Formula<textarea value={formula} onChange={event => { setFormula(event.target.value); setPreviewData(null); }} placeholder="Example: Units * `Unit Price` or SUM(Units)" spellCheck="false" /></label>
+                    <p className="measure-hint">Supported aggregates: SUM, AVG, COUNT, MIN, MAX. Row-level arithmetic supports +, −, ×, ÷ and parentheses. Functions and Python expressions are not executed.</p>
+                    <div className="measure-form-actions"><button className="btn btn-primary" onClick={submitMeasure} disabled={loading || infoLoading || columnsLoading}>{loading ? "Validating…" : editingIndex === null ? "Validate and add" : "Validate changes"}</button>{editingIndex !== null && <button className="btn btn-secondary" onClick={() => { setEditingIndex(null); setName(""); setFormula(""); setDescription(""); }}>Cancel edit</button>}</div>
+                    <section className="measure-fields"><div><h3>Available {datasetView} fields</h3><span>Click a field to insert its name into the formula.</span></div>{columnsLoading ? <div className="measure-loading" role="status">Loading columns…</div> : columns.length ? <><input className="measure-field-search" type="search" aria-label="Search available dataset columns" placeholder="Search columns" value={fieldSearch} onChange={event => setFieldSearch(event.target.value)} /><div className="measure-field-list">{visibleColumns.map(column => <button type="button" key={column.name} onClick={() => insertColumn(column.name)} disabled={loading} title={`Insert ${column.name}`}><strong>{column.name}</strong><small>{column.semantic_type || column.dtype || "unknown type"} · {column.unique_count ?? "?"} unique</small></button>)}</div>{!visibleColumns.length && <div className="measure-loading">No columns match this search.</div>}</> : <div className="measure-loading">{fieldError ? "Column metadata is unavailable." : "No columns are available in this dataset view."}</div>}</section>
                 </div>
 
-                <div className="right-panel">
-                    <div className="card" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-                        <h3>Defined Measures ({measures.length})</h3>
-                        {measures.length === 0 ? (
-                            <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                                <p>No measures defined yet.</p>
-                                <p style={{ fontSize: '0.85rem' }}>Start by defining a name and formula on the left.</p>
-                            </div>
-                        ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-sm)', overflowY: 'auto', flex: 1 }}>
-                                {measures.map((m, index) => (
-                                    <div key={index} style={{
-                                        display: "flex",
-                                        justifyContent: "space-between",
-                                        alignItems: "flex-start",
-                                        padding: "var(--spacing-md)",
-                                        background: 'var(--color-background-soft)',
-                                        border: "1px solid var(--color-border-light)",
-                                        borderRadius: 'var(--radius-md)'
-                                    }}>
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)', marginBottom: 'var(--spacing-xs)' }}>
-                                                <span className="badge badge-primary">{m.category}</span>
-                                                <strong style={{ fontSize: '1rem', color: 'var(--color-secondary-maroon)' }}>{m.name}</strong>
-                                            </div>
-                                            <code style={{ color: 'var(--color-tertiary-blue)', display: 'block', fontSize: '0.85rem' }}>{m.formula}</code>
-                                        </div>
-                                        <button className="btn" style={{ padding: '0.25rem 0.5rem', color: 'var(--color-secondary-maroon)', border: 'none', background: 'transparent' }} onClick={() => removeMeasure(index)}>
-                                            Remove
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </div>
+                <aside className="measure-defined card"><div className="measure-defined-heading"><h2>Defined measures</h2><span>{measures.length}</span></div>{infoLoading ? <div className="measure-loading" role="status">Loading saved measures…</div> : !measures.length ? <div className="measure-loading">No measures defined for this dataset.</div> : <div className="measure-list">{measures.map((measure, index) => <article key={`${measure.name}-${index}`}><div><span className="badge badge-primary">{measure.category || "General"}</span><strong>{measure.name}</strong><code>{measure.formula}</code>{measure.description && <p>{measure.description}</p>}</div><div className="measure-item-actions"><button className="btn btn-secondary" onClick={() => editMeasure(index)} disabled={loading}>Edit</button><button className="btn btn-secondary" onClick={() => removeMeasure(index)} disabled={loading}>Remove</button></div></article>)}</div>}</aside>
             </div>
 
-            <div className="card" style={{ marginTop: 'var(--spacing-lg)' }}>
-                <h3>Execution Preview</h3>
-                {previewData ? (
-                    <div style={{ overflowX: 'auto' }}>
-                        <table className="data-table">
-                            <thead>
-                                <tr>
-                                    {previewData.columns.map(col => {
-                                        const isMeasure = measures.some(m => m.name === col);
-                                        return (
-                                            <th key={col} style={{
-                                                background: isMeasure ? 'rgba(0, 79, 113, 0.05)' : 'transparent',
-                                                color: isMeasure ? 'var(--color-tertiary-blue)' : 'inherit'
-                                            }}>
-                                                {col}
-                                                {isMeasure && <div style={{ fontSize: '0.6rem', fontWeight: 600 }}>Calculated</div>}
-                                            </th>
-                                        );
-                                    })}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {previewData.data.slice(0, 8).map((row, i) => (
-                                    <tr key={i}>
-                                        {previewData.columns.map(col => {
-                                            const isMeasure = measures.some(m => m.name === col);
-                                            return (
-                                                <td key={col} style={{
-                                                    background: isMeasure ? 'rgba(0, 79, 113, 0.02)' : 'transparent',
-                                                    fontWeight: isMeasure ? 600 : 400
-                                                }}>
-                                                    {typeof row[col] === 'number' ? row[col].toFixed(2) : String(row[col])}
-                                                </td>
-                                            );
-                                        })}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                ) : (
-                    <div style={{ textAlign: 'center', padding: '4rem', background: 'var(--color-background-soft)', borderRadius: 'var(--radius-lg)' }}>
-                        <span style={{ fontSize: '3rem' }}>🔬</span>
-                        <p style={{ color: "var(--color-text-muted)", marginTop: '1rem' }}>Click "Run Preview" to evaluate and see results.</p>
-                    </div>
-                )}
-            </div>
-        </div>
+            <section className="measure-preview card"><div><h2>Execution preview</h2><p>Preview evaluates the current measure definitions over a bounded sample from the selected dataset view.</p></div>{previewData ? <div className="measure-table-scroll"><table className="data-table"><thead><tr>{previewData.columns.map(column => <th key={column}>{column}{measures.some(measure => measure.name === column) && <small>Calculated</small>}</th>)}</tr></thead><tbody>{previewData.data.slice(0, 20).map((row, index) => <tr key={index}>{previewData.columns.map(column => <td key={column}>{row[column] == null ? "—" : typeof row[column] === "number" ? row[column].toLocaleString(undefined, { maximumFractionDigits: 4 }) : String(row[column])}</td>)}</tr>)}</tbody></table></div> : <div className="measure-loading">Validate a formula or run preview to see actual dataset results.</div>}</section>
+        </section>
     );
 }
 

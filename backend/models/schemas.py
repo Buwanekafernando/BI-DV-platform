@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 from enum import Enum
 
@@ -303,3 +303,4 @@ class MeasureDefinition(BaseModel):
 
 class DatasetMeasuresUpdate(BaseModel):
     measures: List[MeasureDefinition]
+    view: Literal["original", "transformed"] = "transformed"

@@ -1,9 +1,20 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import api from "../services/api";
 
-function DatasetList({ onSelect }) {
+function DatasetList({ onSelect, onChanged }) {
     const [datasets, setDatasets] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+
+    const loadDatasets = useCallback(async () => {
+        setLoading(true); setError("");
+        try {
+            const response = await api.get("/datasets/");
+            setDatasets(Array.isArray(response.data) ? response.data : []);
+        } catch (requestError) {
+            setError(requestError.response?.data?.detail || "Your authorized datasets could not be loaded.");
+        } finally { setLoading(false); }
+    }, []);
 
     const handleDelete = async (id) => {
         if (!window.confirm("Are you sure you want to delete this dataset?")) return;
@@ -11,23 +22,22 @@ function DatasetList({ onSelect }) {
         try {
             await api.delete(`/datasets/${id}`);
             setDatasets((current) => current.filter((dataset) => dataset.id !== id));
+            onChanged?.();
         } catch (error) {
             console.error("Failed to delete dataset", error);
-            window.alert("Failed to delete dataset. Please try again.");
+            setError(error.response?.data?.detail || "Dataset deletion failed. No dataset was removed.");
         }
     };
 
     useEffect(() => {
-        api.get("/datasets/")
-            .then((response) => setDatasets(response.data))
-            .catch((error) => console.error("Failed to fetch datasets", error))
-            .finally(() => setLoading(false));
-    }, []);
+        void loadDatasets();
+    }, [loadDatasets]);
 
     if (loading) return <div role="status">Loading datasets...</div>;
 
     return (
         <div className="dataset-list">
+            {error && <div className="dashboard-list-error" role="alert">{error} <button className="btn btn-secondary" onClick={loadDatasets}>Retry</button></div>}
             {datasets.length > 0 ? (
                 <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
                     {datasets.map((dataset) => {

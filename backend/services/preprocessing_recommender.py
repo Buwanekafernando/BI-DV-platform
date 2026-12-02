@@ -32,11 +32,12 @@ class PreprocessingRecommender:
             name = column["name"]
             missing = int(column["missing_count"])
             semantic = column["semantic_type"]
-            numeric = semantic in {"numeric", "numeric_string"} or column.get("statistics", {}).get("mean") is not None
+            statistics = column.get("statistics") or {}
+            numeric = semantic in {"numeric", "numeric_string", "integer", "decimal"} or statistics.get("mean") is not None
             if missing:
                 is_identifier = column.get("is_potential_identifier", False)
-                skew = column.get("statistics", {}).get("skewness") if numeric else None
-                outliers = column.get("statistics", {}).get("iqr_outlier_count", 0) if numeric else 0
+                skew = statistics.get("skewness") if numeric else None
+                outliers = statistics.get("iqr_outlier_count", 0) if numeric else 0
                 alternatives = ["mode", "constant", "leave_missing"]
                 params = {"column": name, "method": "median" if numeric else "mode"}
                 if numeric:
@@ -84,13 +85,13 @@ class PreprocessingRecommender:
                     "Valid values become timestamps; failed conversions block approval.", "medium")
 
             if numeric:
-                outliers = int(column.get("statistics", {}).get("iqr_outlier_count", 0))
+                outliers = int(statistics.get("iqr_outlier_count", 0))
                 if outliers:
                     add("outliers", "statistical_outliers", name, outliers,
                         round(outliers * 100 / max(1, column["count"]), 2), "flag_outliers",
                         ["z_score", "review_only", "clip_after_review"],
                         "The Phase 1 IQR fence identifies observations for review. Outliers are not assumed to be invalid and are never removed automatically.",
-                        {"iqr_outlier_count": outliers, "iqr": column["statistics"].get("iqr"), "outlier_preview": column["statistics"].get("outlier_observations", [])},
+                        {"iqr_outlier_count": outliers, "iqr": statistics.get("iqr"), "outlier_preview": statistics.get("outlier_observations", [])},
                         {"column": name, "method": "iqr"}, "Adds an indicator column without changing original values.", "high")
 
             if column.get("category_format_analysis", {}).get("affected_row_count", 0):

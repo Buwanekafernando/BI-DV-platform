@@ -5,6 +5,7 @@ import "react-resizable/css/styles.css";
 import api from "../services/api";
 import { DASHBOARD_THEMES, THEME_NAMES, resolveDashboardTheme } from "./dashboardThemes";
 import { BRANDING } from "../config/branding";
+import { getDashboardExportScale, synchronizePresentationMode, waitForDashboardAssets, waitForDashboardCharts } from "../utils/dashboardExport";
 import "./DashboardBuilder.css";
 import "./DashboardBuilderCustom.css";
 import "./DashboardBrand.css";
@@ -29,8 +30,10 @@ function contrastRatio(foreground, background) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 const validHex = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+const nextPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const downloadName = value => `${String(value || "dashboard").replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 100) || "dashboard"}.png`;
 
-function Dashboard({ datasetId, initialData }) {
+function Dashboard({ datasetId, datasetName, initialData, onStartGuided }) {
   const restored = useMemo(() => readLayout(initialData), [initialData]);
   const [charts, setCharts] = useState(() => (initialData?.charts || []).map((chart, index) => ({ ...chart, id: chart.id ?? chart.component_id ?? `restored-${index}` })));
   const [filters, setFilters] = useState(() => initialData?.filters || {});
@@ -40,6 +43,10 @@ function Dashboard({ datasetId, initialData }) {
   const [theme, setTheme] = useState(() => restored.theme);
   const [grid, setGrid] = useState(() => restored.grid);
   const [fields, setFields] = useState([]);
+  const [fieldsLoading, setFieldsLoading] = useState(Boolean(datasetId));
+  const [fieldError, setFieldError] = useState("");
+  const [loadedDatasetName, setLoadedDatasetName] = useState("");
+  const [fieldReload, setFieldReload] = useState(0);
   const [editMode, setEditMode] = useState(() => !initialData?.id);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
@@ -50,18 +57,64 @@ function Dashboard({ datasetId, initialData }) {
   const [filterValue, setFilterValue] = useState("");
   const [filterValue2, setFilterValue2] = useState("");
   const [gridWidth, setGridWidth] = useState(1200);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [presentationMode, setPresentationMode] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
   const canvasRef = useRef(null);
+  const dashboardRef = useRef(null);
+  const exportInProgress = useRef(false);
+  const presentationRef = useRef(false);
   const resizeRef = useRef(null);
   const gridEditSnapshot = useRef(null);
+  const canEdit = editMode && !presentationMode;
+  presentationRef.current = presentationMode;
+
+  const exitPresentation = useCallback(async () => {
+    setPresentationMode(false);
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    } catch {
+      setError("The browser could not exit fullscreen. The dashboard has returned to normal application mode; use the browser fullscreen control if needed.");
+    }
+  }, []);
+
+  useEffect(() => {
+    const dashboardElement = dashboardRef.current;
+    const syncFullscreen = () => {
+      setPresentationMode(current => synchronizePresentationMode(current, document.fullscreenElement, dashboardElement));
+    };
+    const handleFullscreenError = () => {
+      setError("Fullscreen was denied by the browser. Presentation mode remains available with its in-app exit control.");
+    };
+    const handleEscapeFallback = event => {
+      if (event.key === "Escape" && presentationRef.current && !document.fullscreenElement) void exitPresentation();
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("fullscreenerror", handleFullscreenError);
+    window.addEventListener("keydown", handleEscapeFallback);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+      document.removeEventListener("fullscreenerror", handleFullscreenError);
+      window.removeEventListener("keydown", handleEscapeFallback);
+      if (document.fullscreenElement === dashboardElement) void document.exitFullscreen().catch(() => {});
+    };
+  }, [exitPresentation]);
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get(`/datasets/${datasetId}/profile?view=transformed`, { signal: controller.signal }).then(response => setFields(response.data.columns || [])).catch(err => { if (err.name !== "CanceledError") setError(err.response?.data?.detail || "Dataset fields could not be loaded."); });
+    setFields([]); setFilterField(""); setFieldsLoading(true); setFieldError("");
+    Promise.all([
+      api.get(`/datasets/${datasetId}/profile?view=transformed`, { signal: controller.signal }),
+      api.get(`/datasets/${datasetId}`, { signal: controller.signal }),
+    ]).then(([profile, dataset]) => {
+      setFields(profile.data.columns || []);
+      setLoadedDatasetName(dataset.data.name || "");
+    }).catch(err => {
+      if (err.name !== "CanceledError" && err.name !== "AbortError") setFieldError(err.response?.data?.detail || "Dataset fields could not be loaded.");
+    }).finally(() => { if (!controller.signal.aborted) setFieldsLoading(false); });
     return () => controller.abort();
-  }, [datasetId]);
+  }, [datasetId, fieldReload]);
 
   useEffect(() => {
     const element = resizeRef.current;
@@ -82,7 +135,7 @@ function Dashboard({ datasetId, initialData }) {
 
   const addChart = () => {
     const id = crypto.randomUUID();
-    const next = [...charts, { id, component_id: id, chart_type: "bar", x_axis: "", y_axis: "", aggregation: "avg", dataset_view: "transformed", title: "New chart", inherit_dashboard_theme: true }];
+    const next = [...charts, { id, component_id: id, chart_type: "bar", x_axis: "", y_axis: "", aggregation: "avg", dataset_view: "transformed", title: "", title_mode: "auto", inherit_dashboard_theme: true }];
     pushUndo(next);
     setGrid(current => [...current, { i: id, x: 0, y: current.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0), w: 6, h: 8 }]);
   };
@@ -94,7 +147,7 @@ function Dashboard({ datasetId, initialData }) {
   const updateChart = useCallback((config, id) => {
     setCharts(prev => prev.map(chart => chart.id === id ? { ...chart, ...config } : chart));
   }, []);
-  const handleLayoutChange = next => { setGrid(next); if (editMode) setDirty(true); };
+  const handleLayoutChange = next => { if (presentationMode) return; setGrid(next); if (editMode) setDirty(true); };
   const beginGridEdit = () => { gridEditSnapshot.current = { charts, grid }; };
   const completeGridEdit = next => {
     if (gridEditSnapshot.current && JSON.stringify(gridEditSnapshot.current.grid) !== JSON.stringify(next)) {
@@ -109,13 +162,25 @@ function Dashboard({ datasetId, initialData }) {
   const handleChartInteract = (column, value) => { setFilters(previous => ({ ...previous, [column]: value })); setDirty(true); };
   const addFilter = () => {
     if (!filterField || filterValue === "") return;
+    const numericField = ["integer", "decimal", "numeric_string"].includes(selectedFilterField?.semantic_type);
     let value = filterValue;
-    if (["between", "in"].includes(filterOperator)) value = filterOperator === "between" ? [filterValue, filterValue2] : filterValue.split(",").map(item => item.trim()).filter(Boolean);
-    else if (["gt", "lt", "gte", "lte"].includes(filterOperator)) value = Number(filterValue);
+    if (["between", "in"].includes(filterOperator)) {
+      value = filterOperator === "between" ? [filterValue, filterValue2] : filterValue.split(",").map(item => item.trim()).filter(Boolean);
+      if (numericField) value = value.map(Number);
+    } else if (numericField && ["gt", "lt", "gte", "lte"].includes(filterOperator)) value = Number(filterValue);
     setFilters(previous => ({ ...previous, [filterField]: { operator: filterOperator, value } }));
     setDirty(true);
   };
   const clearFilters = () => { setFilters({}); setDirty(true); };
+  const selectedFilterField = fields.find(field => field.name === filterField);
+  const categoryFilterOptions = selectedFilterField?.distribution?.values || [];
+  const numericFilterField = ["integer", "decimal", "numeric_string"].includes(selectedFilterField?.semantic_type);
+  const dateFilterField = selectedFilterField?.semantic_type === "datetime";
+  const availableFilterOperators = dateFilterField
+    ? [["eq", "is"], ["ne", "is not"], ["gt", "after"], ["gte", "on or after"], ["lt", "before"], ["lte", "on or before"], ["between", "between"]]
+    : numericFilterField
+      ? [["eq", "is"], ["ne", "is not"], ["gt", "greater than"], ["gte", "at least"], ["lt", "less than"], ["lte", "at most"], ["between", "between"], ["in", "is one of"]]
+      : [["eq", "is"], ["ne", "is not"], ["contains", "contains text"], ["in", "is one of"]];
 
   const saveDashboard = async () => {
     setError(""); setNotice("");
@@ -136,45 +201,139 @@ function Dashboard({ datasetId, initialData }) {
     catch (err) { setError(err.response?.data?.detail || "Report recommendations could not be loaded."); }
   };
   const exportPNG = async () => {
-    if (!canvasRef.current) return;
+    if (!canvasRef.current || exportInProgress.current) return;
+    exportInProgress.current = true;
+    setExporting(true); setError(""); setNotice("");
+    let exportHost;
     try {
       const { default: html2canvas } = await import("html2canvas");
-      const image = await html2canvas(canvasRef.current, { useCORS: true, backgroundColor: themeStyle["--dash-bg"], scale: 2 });
-      const link = document.createElement("a"); link.href = image.toDataURL("image/png"); link.download = `${dashboardName || "dashboard"}.png`; link.click();
-    } catch { setError("PNG export failed. Try again after the dashboard has finished rendering."); }
+      await nextPaint();
+      await waitForDashboardCharts(canvasRef.current);
+      const source = canvasRef.current;
+      const sourceWidth = Math.ceil(Math.max(source.scrollWidth, source.getBoundingClientRect().width));
+      const sourceHeight = Math.ceil(Math.max(source.scrollHeight, source.getBoundingClientRect().height));
+
+      exportHost = document.createElement("div");
+      exportHost.className = "dashboard-export-host";
+      const themedShell = document.createElement("section");
+      themedShell.className = "dashboard-builder dashboard-export-shell";
+      Object.entries(themeStyle).forEach(([key, value]) => themedShell.style.setProperty(key, value));
+      themedShell.style.width = `${sourceWidth + 40}px`;
+      themedShell.style.padding = "20px";
+      const clone = source.cloneNode(true);
+      clone.classList.add("dashboard-export-content");
+      clone.style.width = `${sourceWidth}px`;
+      clone.style.height = "auto";
+      clone.style.overflow = "visible";
+      clone.querySelectorAll(".dashboard-component-toolbar, .dashboard-chart-edit, .react-resizable-handle, .dashboard-empty-actions").forEach(node => node.remove());
+      clone.querySelectorAll(".dashboard-text-component").forEach(block => {
+        const title = block.querySelector("input");
+        const content = block.querySelector("textarea");
+        if (title) { const heading = document.createElement("h3"); heading.textContent = title.value; title.replaceWith(heading); }
+        if (content) { const paragraph = document.createElement("p"); paragraph.textContent = content.value; content.replaceWith(paragraph); }
+      });
+      clone.querySelectorAll("button").forEach(button => button.remove());
+      clone.querySelectorAll(".dashboard-description-editor").forEach(node => node.remove());
+      const description = dashboardConfig.description || "Explore the measures and patterns available in the selected dataset.";
+      if (description) {
+        const brandDetails = clone.querySelector(".dashboard-brand-lockup > div");
+        if (brandDetails && !brandDetails.querySelector("p")) { const paragraph = document.createElement("p"); paragraph.textContent = description; brandDetails.append(paragraph); }
+      }
+      const activeFilters = Object.entries(filters);
+      if (activeFilters.length) {
+        const summary = document.createElement("div");
+        summary.className = "dashboard-active-filter-summary dashboard-export-filter-summary";
+        summary.setAttribute("aria-label", "Active dashboard filters");
+        const heading = document.createElement("strong"); heading.textContent = "Active filters"; summary.append(heading);
+        activeFilters.forEach(([column, selection]) => {
+          const operator = selection && typeof selection === "object" ? (selection.operator || "is") : "is";
+          const value = selection && typeof selection === "object" ? selection.value : selection;
+          const display = Array.isArray(value) ? value.join(" – ") : String(value ?? "");
+          const item = document.createElement("span");
+          item.textContent = `${column} ${operator} ${display}`;
+          summary.append(item);
+        });
+        clone.querySelector(".dashboard-canvas-heading")?.after(summary);
+      }
+      themedShell.append(clone);
+      exportHost.append(themedShell);
+      document.body.append(exportHost);
+      await waitForDashboardAssets(themedShell);
+      const width = Math.ceil(Math.max(sourceWidth, clone.scrollWidth, clone.getBoundingClientRect().width));
+      const height = Math.ceil(Math.max(sourceHeight, clone.scrollHeight, clone.getBoundingClientRect().height));
+      const scale = getDashboardExportScale(width, height);
+
+      const image = await html2canvas(clone, {
+        useCORS: true,
+        allowTaint: false,
+        backgroundColor: themeStyle["--dash-bg"],
+        scale,
+        width,
+        height,
+        windowWidth: Math.max(document.documentElement.clientWidth, width + 40),
+        windowHeight: Math.max(document.documentElement.clientHeight, height + 40),
+        scrollX: 0,
+        scrollY: 0,
+        onclone: clonedDocument => {
+          clonedDocument.querySelectorAll("*, *::before, *::after").forEach(node => {
+            if (node.style) { node.style.animation = "none"; node.style.transition = "none"; }
+          });
+        },
+      });
+      if (!image.width || !image.height) throw new Error("The dashboard image renderer returned an empty image.");
+      const blob = await new Promise(resolve => image.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The browser could not encode the rendered dashboard as PNG.");
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a"); link.href = url; link.download = downloadName(dashboardName); link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(`Dashboard image exported at ${image.width} × ${image.height} pixels.`);
+    } catch (exportError) {
+      setError(`Dashboard PNG export was not completed: ${exportError.message || "A dashboard component could not be rendered."}`);
+    } finally {
+      exportHost?.remove();
+      exportInProgress.current = false;
+      setExporting(false);
+    }
   };
-  const toggleFullscreen = async () => {
+  const enterPresentation = async () => {
+    if (presentationMode) return;
+    setError(""); setPresentationMode(true);
     try {
-      if (!document.fullscreenElement) { await canvasRef.current?.requestFullscreen(); setFullscreen(true); }
-      else { await document.exitFullscreen(); setFullscreen(false); }
-    } catch { setError("Fullscreen mode is not available in this browser."); }
+      const dashboard = dashboardRef.current;
+      if (!dashboard?.requestFullscreen) throw new Error("Fullscreen is not supported by this browser.");
+      await dashboard.requestFullscreen();
+    } catch (requestError) {
+      setError(`Browser fullscreen could not be opened. Presentation remains available in the dashboard window. ${requestError.message || ""}`.trim());
+    }
   };
   const undo = () => { const previous = undoStack.at(-1); if (!previous) return; setRedoStack(stack => [...stack, { charts, grid }]); setCharts(previous.charts); setGrid(previous.grid); setUndoStack(stack => stack.slice(0, -1)); setDirty(true); };
   const redo = () => { const next = redoStack.at(-1); if (!next) return; setUndoStack(stack => [...stack, { charts, grid }]); setCharts(next.charts); setGrid(next.grid); setRedoStack(stack => stack.slice(0, -1)); setDirty(true); };
   const themeNames = THEME_NAMES;
 
-  return <section className={`dashboard-builder ${fullscreen ? "is-fullscreen" : ""}`} style={themeStyle}>
-    <header className="dashboard-builder-header"><div className="dashboard-title-block"><label className="dashboard-name-label">Dashboard title<input value={dashboardName} onChange={event => { setDashboardName(event.target.value); setDirty(true); }} disabled={!editMode} /></label><p>{dashboardConfig.purpose?.replaceAll("_", " ") || "Custom analytical dashboard"} · {dashboardConfig.industry_label || dashboardConfig.industry?.replaceAll("_", " ") || "General business"}{dirty && <span className="unsaved-badge">Unsaved changes</span>}</p></div><div className="dashboard-header-actions">{initialData?.id && <button className="btn btn-secondary" onClick={loadReportRecommendations}>Recommended reports</button>}<button className="btn btn-secondary" onClick={() => setEditMode(value => !value)}>{editMode ? "View mode" : "Edit dashboard"}</button><button className="btn btn-secondary" onClick={toggleFullscreen}>{fullscreen ? "Exit presentation" : "Present"}</button>{editMode && <button className="btn btn-primary" onClick={saveDashboard}>Save dashboard</button>}</div></header>
+  return <section ref={dashboardRef} className={`dashboard-builder ${presentationMode ? "is-presentation" : ""}`} style={themeStyle}>
+    {presentationMode ? <header className="dashboard-presentation-header"><div>{BRANDING.logoUrl && <img src={BRANDING.logoUrl} alt="" />}<strong>{dashboardConfig.branding?.company_name || BRANDING.companyName}</strong><span>{theme.name || "Corporate Light"}</span></div><button type="button" className="btn btn-secondary" onClick={exitPresentation}>Exit presentation</button></header> : <header className="dashboard-builder-header"><div className="dashboard-title-block"><label className="dashboard-name-label">Dashboard title<input value={dashboardName} onChange={event => { setDashboardName(event.target.value); setDirty(true); }} disabled={!editMode} /></label><p>{dashboardConfig.purpose?.replaceAll("_", " ") || "Custom analytical dashboard"} · {dashboardConfig.industry_label || dashboardConfig.industry?.replaceAll("_", " ") || "General business"}{dirty && <span className="unsaved-badge">Unsaved changes</span>}</p><small className="dashboard-dataset-label">Dataset: <strong>{datasetName || loadedDatasetName || datasetId}</strong> · Current filters use the transformed view</small></div><div className="dashboard-header-actions">{initialData?.id && <button className="btn btn-secondary" onClick={loadReportRecommendations}>Recommended reports</button>}<button className="btn btn-secondary" onClick={() => setEditMode(value => !value)}>{editMode ? "View mode" : "Edit dashboard"}</button><button className="btn btn-secondary" onClick={enterPresentation}>Present</button>{editMode && <button className="btn btn-primary" onClick={saveDashboard}>Save dashboard</button>}</div></header>}
+    {exporting && <div className="dashboard-export-progress" role="status" aria-live="polite"><span className="dashboard-export-spinner" />Preparing the complete dashboard image…</div>}
     {error && <div className="dashboard-builder-message error" role="alert">{error}<button onClick={() => setError("")}>Dismiss</button></div>}{notice && <div className="dashboard-builder-message">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
-    <div className="dashboard-controls">
+    {!presentationMode && <div className="dashboard-controls">
       <label>Theme<select value={theme.name || "Corporate Light"} onChange={event => { setTheme(current => ({ ...current, name: event.target.value })); setDirty(true); }} disabled={!editMode}>{themeNames.map(name => <option key={name}>{name}</option>)}</select></label>
       {editMode && <label className="dashboard-company-label">Company display name<input value={dashboardConfig.branding?.company_name || BRANDING.companyName} onChange={event => { setDashboardConfig(current => ({ ...current, branding: { ...current.branding, company_name: event.target.value.slice(0, 100) } })); setDirty(true); }} /></label>}
       {theme.name === "Custom Company Theme" && editMode && <div className="custom-theme-controls">{[["accent", "Primary accent"], ["secondary", "Secondary accent"], ["background", "Dashboard background"], ["surface", "Card background"], ["text", "Text color"], ["border", "Border color"]].map(([key, label]) => <label key={key}>{label}<input aria-label={label} type="color" value={theme.custom?.[key] || DASHBOARD_THEMES["Custom Company Theme"][key] || "#172033"} onChange={event => { setTheme(current => ({ ...current, custom: { ...current.custom, [key]: event.target.value } })); setDirty(true); }} /></label>)}<label>Shadow<select value={theme.custom?.shadow || "soft"} onChange={event => { setTheme(current => ({ ...current, custom: { ...current.custom, shadow: event.target.value } })); setDirty(true); }}><option value="none">None</option><option value="soft">Soft</option><option value="medium">Medium</option></select></label><label>Typography<select value={theme.custom?.font_family || "system"} onChange={event => { setTheme(current => ({ ...current, custom: { ...current.custom, font_family: event.target.value } })); setDirty(true); }}><option value="system">System</option><option value="Inter">Inter</option><option value="Arial">Arial</option><option value="Georgia">Georgia</option></select></label>{dashboardColors.map((color, index) => <label key={`chart-${index}`}>Chart color {index + 1}<input aria-label={`Chart color ${index + 1}`} type="color" value={color} onChange={event => { const next = [...dashboardColors]; next[index] = event.target.value; setTheme(current => ({ ...current, custom: { ...current.custom, chart_palette: next } })); setDirty(true); }} /></label>)}</div>}
       {contrastWarning && <div className="dashboard-builder-message error" role="status">Custom text and background colors have a contrast ratio below 4.5:1. Choose higher-contrast colors for readable text.</div>}
       {editMode && <><button className="btn btn-secondary" onClick={addChart}>Add chart</button><button className="btn btn-secondary" onClick={addText}>Add text / heading</button><button className="btn btn-secondary" onClick={undo} disabled={!undoStack.length}>Undo</button><button className="btn btn-secondary" onClick={redo} disabled={!redoStack.length}>Redo</button></>}
-      <button className="btn btn-secondary" onClick={exportPNG}>Export PNG</button>
-    </div>
-    <section className="dashboard-filter-bar"><div className="filter-bar-title"><strong>Dashboard filters</strong><span>Applied to compatible charts and KPIs; chart-level filters are combined with these conditions.</span></div>{editMode && <div className="dashboard-filter-controls"><select aria-label="Filter field" value={filterField} onChange={event => setFilterField(event.target.value)}><option value="">Select a field</option>{fields.map(field => <option key={field.name} value={field.name}>{field.name} · {field.semantic_type}</option>)}</select><select aria-label="Filter operator" value={filterOperator} onChange={event => setFilterOperator(event.target.value)}><option value="eq">is</option><option value="ne">is not</option><option value="contains">contains text</option><option value="in">is one of</option><option value="gt">greater than</option><option value="gte">at least</option><option value="lt">less than</option><option value="lte">at most</option><option value="between">between</option></select><input aria-label="Filter value" value={filterValue} onChange={event => setFilterValue(event.target.value)} placeholder={filterOperator === "in" ? "Value1, Value2" : "Value"} />{filterOperator === "between" && <input aria-label="Filter upper value" value={filterValue2} onChange={event => setFilterValue2(event.target.value)} placeholder="To" />}<button className="btn btn-secondary" onClick={addFilter}>Apply filter</button></div>}{Object.entries(filters).length > 0 && <div className="active-filter-chips">{Object.entries(filters).map(([column, item]) => <button key={column} onClick={() => { const next = { ...filters }; delete next[column]; setFilters(next); setDirty(true); }}>{column} {item?.operator || "is"} {Array.isArray(item?.value) ? item.value.join(" – ") : item?.value ?? item} ×</button>)}<button onClick={clearFilters}>Reset all</button></div>}</section>
+      <button className="btn btn-secondary" onClick={exportPNG} disabled={exporting}>{exporting ? "Preparing PNG…" : "Export PNG"}</button>
+    </div>}
+    {!presentationMode && <section className="dashboard-filter-bar"><div className="filter-bar-title"><strong>Dashboard filters</strong><span>Applied to compatible charts and KPIs; chart-level filters are combined with these conditions.</span>{fieldsLoading && <span role="status">Loading dataset fields…</span>}{fieldError && <span className="dashboard-filter-error" role="alert">{fieldError} <button type="button" onClick={() => setFieldReload(value => value + 1)}>Retry fields</button></span>}{!fieldsLoading && !fieldError && !fields.length && <span>No compatible filter fields are available.</span>}</div>{canEdit && <div className="dashboard-filter-controls"><select aria-label="Filter field" value={filterField} onChange={event => { setFilterField(event.target.value); setFilterOperator("eq"); setFilterValue(""); setFilterValue2(""); }} disabled={fieldsLoading || Boolean(fieldError) || !fields.length}><option value="">Select a field</option>{fields.map(field => <option key={field.name} value={field.name}>{field.name} · {field.semantic_type}</option>)}</select><select aria-label="Filter operator" value={filterOperator} onChange={event => setFilterOperator(event.target.value)}>{availableFilterOperators.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{selectedFilterField?.semantic_type === "boolean" ? <select aria-label="Filter value" value={filterValue} onChange={event => setFilterValue(event.target.value)}><option value="">Choose true or false</option><option value="true">True</option><option value="false">False</option></select> : ["categorical", "text"].includes(selectedFilterField?.semantic_type) && categoryFilterOptions.length && ["eq", "ne"].includes(filterOperator) ? <select aria-label="Filter value" value={filterValue} onChange={event => setFilterValue(event.target.value)}><option value="">Choose a value</option>{categoryFilterOptions.map(item => <option key={String(item.value)} value={String(item.value)}>{String(item.value)}</option>)}</select> : <input aria-label="Filter value" type={selectedFilterField?.semantic_type === "datetime" ? "date" : ["integer", "decimal", "numeric_string"].includes(selectedFilterField?.semantic_type) ? "number" : "text"} value={filterValue} onChange={event => setFilterValue(event.target.value)} placeholder={filterOperator === "in" ? "Value1, Value2" : "Value"} />}{filterOperator === "between" && <input aria-label="Filter upper value" type={dateFilterField ? "date" : numericFilterField ? "number" : "text"} value={filterValue2} onChange={event => setFilterValue2(event.target.value)} placeholder="To" />}<button className="btn btn-secondary" onClick={() => { if (!filterField || filterValue === "") { setError("Choose a filter field and enter a value before applying the filter."); return; } if (numericFilterField && ["gt", "gte", "lt", "lte", "between"].includes(filterOperator) && !Number.isFinite(Number(filterValue))) { setError("Enter a valid numeric filter value."); return; } if (numericFilterField && filterOperator === "between" && !Number.isFinite(Number(filterValue2))) { setError("Enter a valid upper numeric filter value."); return; } setError(""); addFilter(); }} disabled={fieldsLoading || !filterField}>Apply filter</button></div>}{Object.entries(filters).length > 0 && <div className={presentationMode ? "dashboard-active-filter-summary" : "active-filter-chips"}>{presentationMode ? Object.entries(filters).map(([column, item]) => <span key={column}>{column} {item?.operator || "is"} {Array.isArray(item?.value) ? item.value.join(" – ") : item?.value ?? item}</span>) : <>{Object.entries(filters).map(([column, item]) => <button key={column} onClick={() => { const next = { ...filters }; delete next[column]; setFilters(next); setDirty(true); }}>{column} {item?.operator || "is"} {Array.isArray(item?.value) ? item.value.join(" – ") : item?.value ?? item} ×</button>)}<button onClick={clearFilters}>Reset all</button></>}</div>}</section>}
     <div className="dashboard-canvas-frame" ref={canvasRef}>
-      <div className="dashboard-canvas-heading"><div className="dashboard-brand-lockup">{BRANDING.logoUrl && <img src={BRANDING.logoUrl} alt={`${dashboardConfig.branding?.company_name || BRANDING.companyName} logo`} />}<div><strong>{dashboardConfig.branding?.company_name || BRANDING.companyName}</strong><span className="eyebrow">{dashboardConfig.audience_label || dashboardConfig.audience?.replaceAll("_", " ") || "Business workspace"}</span><h2>{dashboardName}</h2>{editMode ? <textarea className="dashboard-description-editor" aria-label="Dashboard description" value={dashboardConfig.description || ""} maxLength={300} placeholder="Describe this dashboard" onChange={event => { setDashboardConfig(current => ({ ...current, description: event.target.value })); setDirty(true); }} /> : <p>{dashboardConfig.description || "Explore the measures and patterns available in the selected dataset."}</p>}</div></div><span className="dashboard-theme-pill">{theme.name || "Corporate Light"}</span></div>
-      {charts.length === 0 ? <div className="dashboard-empty"><strong>Your dashboard canvas is empty</strong><p>{editMode ? "Add a chart or text block, or return to guided creation for dataset-driven recommendations." : "No components have been saved to this dashboard."}</p>{editMode && <button className="btn btn-primary" onClick={addChart}>Add your first chart</button>}</div> : <div className="dashboard-grid-container" ref={resizeRef}><GridLayout className="dashboard-grid" layout={grid.length ? grid : charts.map((chart, index) => ({ i: chart.id, x: index % 2 * 6, y: Math.floor(index / 2) * 4, w: 6, h: chart.component_type === "kpi" ? 3 : 8 }))} cols={12} rowHeight={36} width={gridWidth} margin={[16, 16]} containerPadding={[0, 0]} onLayoutChange={handleLayoutChange} onDragStart={beginGridEdit} onDragStop={layout => completeGridEdit(layout)} onResizeStart={beginGridEdit} onResizeStop={layout => completeGridEdit(layout)} isDraggable={editMode} isResizable={editMode} draggableHandle=".dashboard-component-handle" compactType="vertical">
-        {charts.map(chart => <article className={`dashboard-component ${chart.component_type === "kpi" ? "kpi-component" : ""}`} key={chart.id} data-grid={grid.find(item => item.i === chart.id)} style={{ background: "var(--dash-surface)", borderColor: "var(--dash-border)" }}>
-          <div className="dashboard-component-toolbar dashboard-component-handle"><span>{chart.title || chart.component_type || "Chart"}</span>{editMode && <div><button title="Duplicate component" onClick={() => { const id = crypto.randomUUID(); pushUndo([...charts, { ...chart, id, component_id: id, title: `${chart.title || "Component"} copy` }]); setGrid(current => [...current, { ...(current.find(item => item.i === chart.id) || { x: 0, y: 0, w: 6, h: 8 }), i: id, y: current.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0) }]); }}>Duplicate</button><button title="Remove component" onClick={() => removeComponent(chart.id)}>Remove</button></div>}</div>
-          {chart.component_type === "text" ? <div className="dashboard-text-component">{editMode ? <><input aria-label="Text block title" value={chart.title || ""} onChange={event => { updateChart({ title: event.target.value }, chart.id); setDirty(true); }} /><textarea aria-label="Text block content" value={chart.text_content || ""} onChange={event => { updateChart({ text_content: event.target.value }, chart.id); setDirty(true); }} /></> : <><h3>{chart.title}</h3><p>{chart.text_content}</p></>}</div> : <Suspense fallback={<div className="dashboard-component-state">Loading chart…</div>}><ChartBuilder datasetId={datasetId} chartId={chart.id} filters={filters} initialConfig={chart} dashboardPalette={chart.inherit_dashboard_theme || !chart.palette ? dashboardPalette : undefined} dashboardColors={dashboardColors} onUpdate={updateChart} onDirty={() => setDirty(true)} onInteract={handleChartInteract} dashboardMode /></Suspense>}
+      <div className="dashboard-canvas-heading"><div className="dashboard-brand-lockup">{BRANDING.logoUrl && <img src={BRANDING.logoUrl} alt={`${dashboardConfig.branding?.company_name || BRANDING.companyName} logo`} />}<div><strong>{dashboardConfig.branding?.company_name || BRANDING.companyName}</strong><span className="eyebrow">{dashboardConfig.audience_label || dashboardConfig.audience?.replaceAll("_", " ") || "Business workspace"}</span><h2>{dashboardName}</h2>{canEdit ? <textarea className="dashboard-description-editor" aria-label="Dashboard description" value={dashboardConfig.description || ""} maxLength={300} placeholder="Describe this dashboard" onChange={event => { setDashboardConfig(current => ({ ...current, description: event.target.value })); setDirty(true); }} /> : <p>{dashboardConfig.description || "Explore the measures and patterns available in the selected dataset."}</p>}</div></div><span className="dashboard-theme-pill">{theme.name || "Corporate Light"}</span></div>
+      {presentationMode && Object.entries(filters).length > 0 && <div className="dashboard-active-filter-summary" aria-label="Active dashboard filters"><strong>Active filters</strong>{Object.entries(filters).map(([column, item]) => <span key={column}>{column} {item?.operator || "is"} {Array.isArray(item?.value) ? item.value.join(" - ") : item?.value ?? item}</span>)}</div>}
+      {charts.length === 0 ? <div className="dashboard-empty"><strong>Your dashboard canvas is empty</strong><p>{canEdit ? "Start with a dataset-driven guided blueprint or build this dashboard manually." : "No components have been saved to this dashboard."}</p>{canEdit && <div className="dashboard-empty-actions"><button className="btn btn-primary" onClick={onStartGuided}>Guided dashboard recommendations</button><button className="btn btn-secondary" onClick={addChart}>Add your first chart</button></div>}</div> : <div className="dashboard-grid-container" ref={resizeRef}><GridLayout className="dashboard-grid" layout={grid.length ? grid : charts.map((chart, index) => ({ i: chart.id, x: index % 2 * 6, y: Math.floor(index / 2) * 4, w: 6, h: chart.component_type === "kpi" ? 3 : 8 }))} cols={12} rowHeight={36} width={gridWidth} margin={[16, 16]} containerPadding={[0, 0]} onLayoutChange={handleLayoutChange} onDragStart={beginGridEdit} onDragStop={layout => completeGridEdit(layout)} onResizeStart={beginGridEdit} onResizeStop={layout => completeGridEdit(layout)} isDraggable={canEdit} isResizable={canEdit} draggableHandle=".dashboard-component-handle" compactType="vertical">
+        {charts.map(chart => <article className={`dashboard-component ${chart.component_type === "kpi" ? "kpi-component" : ""}`} key={chart.id} data-grid={grid.find(item => item.i === chart.id)} data-component-kind={chart.component_type === "text" ? "text" : "chart"} data-component-title={chart.title || chart.component_type || "Chart"} style={{ background: "var(--dash-surface)", borderColor: "var(--dash-border)" }}>
+          {!presentationMode && <div className="dashboard-component-toolbar dashboard-component-handle"><span>{chart.title || chart.component_type || "Chart"}</span>{canEdit && <div><button title="Duplicate component" onClick={() => { const id = crypto.randomUUID(); pushUndo([...charts, { ...chart, id, component_id: id, title: `${chart.title || "Component"} copy` }]); setGrid(current => [...current, { ...(current.find(item => item.i === chart.id) || { x: 0, y: 0, w: 6, h: 8 }), i: id, y: current.reduce((bottom, item) => Math.max(bottom, item.y + item.h), 0) }]); }}>Duplicate</button><button title="Remove component" onClick={() => removeComponent(chart.id)}>Remove</button></div>}</div>}
+          {chart.component_type === "text" ? <div className="dashboard-text-component">{canEdit ? <><input aria-label="Text block title" value={chart.title || ""} onChange={event => { updateChart({ title: event.target.value }, chart.id); setDirty(true); }} /><textarea aria-label="Text block content" value={chart.text_content || ""} onChange={event => { updateChart({ text_content: event.target.value }, chart.id); setDirty(true); }} /></> : <><h3>{chart.title}</h3><p>{chart.text_content}</p></>}</div> : <Suspense fallback={<div className="dashboard-component-state">Loading chart…</div>}><ChartBuilder datasetId={datasetId} datasetName={datasetName || loadedDatasetName} chartId={chart.id} filters={filters} initialConfig={chart} dashboardPalette={chart.inherit_dashboard_theme || !chart.palette ? dashboardPalette : undefined} dashboardColors={dashboardColors} onUpdate={updateChart} onDirty={() => setDirty(true)} onInteract={handleChartInteract} dashboardMode allowEdit={canEdit} isExporting={exporting} /></Suspense>}
         </article>)}
       </GridLayout></div>}
     </div>
-    {reportRecommendations.length > 0 && <section className="report-recommendations"><div><span className="eyebrow">PHASE 5 FOUNDATION</span><h3>Recommended report blueprints</h3><p>These suggestions reflect this saved dashboard. Report generation and export are not available in this phase.</p></div><div className="report-blueprint-grid">{reportRecommendations.map(item => <article key={item.type}><strong>{item.title}</strong><p>{item.explanation}</p><small>Suggested sections: {item.sections.join(" · ")}</small><small>Orientation: {item.orientation}</small>{item.limitations.map(limitation => <small key={limitation}>{limitation}</small>)}</article>)}</div></section>}
+    {!presentationMode && reportRecommendations.length > 0 && <section className="report-recommendations"><div><span className="eyebrow">PHASE 5 FOUNDATION</span><h3>Recommended report blueprints</h3><p>These suggestions reflect this saved dashboard. Report generation and export are not available in this phase.</p></div><div className="report-blueprint-grid">{reportRecommendations.map(item => <article key={item.type}><strong>{item.title}</strong><p>{item.explanation}</p><small>Suggested sections: {item.sections.join(" · ")}</small><small>Orientation: {item.orientation}</small>{item.limitations.map(limitation => <small key={limitation}>{limitation}</small>)}</article>)}</div></section>}
   </section>;
 }
 

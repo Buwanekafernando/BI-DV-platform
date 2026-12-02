@@ -55,9 +55,9 @@ class ChartRecommender:
                 base["missing_impact"] = min(base["missing_impact"], max(0, round(100 - min(100, missing))))
             weighted = sum(base[key] * weight for key, weight in cls.SCORE_WEIGHTS.items()) / sum(cls.SCORE_WEIGHTS.values())
             score = max(0, min(100, round(weighted)))
-            config = {"version": 1, "chart_type": chart_type, "dataset_view": "transformed", "objective": purpose, "x_axis": dimension, "y_axis": measure, "aggregation": aggregation, "series": series, "top_n": 12, "sort_order": "desc"}
+            config = {"version": 1, "chart_type": chart_type, "dataset_view": "transformed", "objective": purpose, "x_axis": dimension, "y_axis": measure, "aggregation": aggregation, "series": series, "title_mode": "auto", "top_n": 12, "sort_order": "desc"}
             if extra: config.update(extra)
-            title = f"{aggregation.title()} {measure} by {dimension}" if measure and dimension else (f"Distribution of {measure}" if measure else f"Explore {dimension or 'dataset'}")
+            title = cls._suggested_title(chart_type, dimension, measure, aggregation, columns)
             recommendations.append({
                 "id": f"{chart_type}:{purpose}:{dimension or 'all'}:{measure or 'count'}:{series or 'none'}",
                 "chart_type": chart_type, "suggested_title": title, "objective": purpose,
@@ -163,6 +163,43 @@ class ChartRecommender:
             "score_formula": "Score = round(sum(component_score * component_weight) / sum(component_weights)); type compatibility 30%, objective compatibility 25%, readability/cardinality 20%, missing impact 10%, observations 10%, backend data-path support 5%. Scores are heuristic rankings, not calibrated probabilities.",
             "note": "Recommendations use current dataset statistics and available chart data paths. They do not infer business targets or establish business meaning.",
         }
+
+    @staticmethod
+    def _suggested_title(chart_type, dimension, measure, aggregation, columns):
+        label = lambda value: str(value or "").replace("_", " ").strip()
+        dimension_label, measure_label = label(dimension), label(measure)
+        aggregation_label = {
+            "sum": "Total", "avg": "Average", "median": "Median", "min": "Minimum",
+            "max": "Maximum", "count": "Count of", "distinct_count": "Distinct count of",
+            "std": "Standard deviation of", "percent_of_total": "Share of", "none": "",
+        }.get(aggregation, label(aggregation).title())
+        if chart_type == "histogram": return f"{measure_label or 'Measure'} Distribution"
+        if chart_type == "box_plot": return f"{measure_label or 'Measure'} Distribution" + (f" by {dimension_label}" if dimension_label else "")
+        if chart_type == "heatmap": return "Correlation Heatmap"
+        if chart_type == "scatter": return f"{measure_label} vs {dimension_label}" if dimension_label and measure_label else "Scatter Plot"
+        if chart_type == "bubble": return f"Bubble Plot of {measure_label} by {dimension_label}" if dimension_label and measure_label else "Bubble Plot"
+        if chart_type in {"pie", "donut"} and dimension_label and not measure_label:
+            return f"{'Pie' if chart_type == 'pie' else 'Donut'} Composition of {dimension_label}"
+        if chart_type == "treemap" and dimension_label and not measure_label:
+            return f"Treemap Composition of {dimension_label}"
+        if chart_type == "waterfall" and dimension_label and measure_label:
+            return f"Waterfall: {aggregation_label} {measure_label} by {dimension_label}"
+        if chart_type == "funnel" and dimension_label and measure_label:
+            return f"Funnel: {aggregation_label} {measure_label} by {dimension_label}"
+        if chart_type in {"kpi", "gauge"}:
+            if aggregation == "count" and not measure_label: return "Record Count"
+            return " ".join(part for part in (aggregation_label, measure_label) if part) or "Key Metric"
+        if chart_type in {"table", "summary_table", "pivot_table"}:
+            return f"{dimension_label} Summary" if dimension_label else "Dataset Summary"
+        if aggregation == "count" and not measure_label:
+            return f"Record Count by {dimension_label}" if dimension_label else "Record Count"
+        if not measure_label:
+            return f"Explore {dimension_label}" if dimension_label else "Dataset Overview"
+        value = " ".join(part for part in (aggregation_label, measure_label) if part)
+        if not dimension_label: return value
+        date_axis = columns.get(dimension, {}).get("semantic_type") == "datetime"
+        relation = "over" if chart_type in {"line", "area", "stacked_area", "combo", "dual_axis"} and date_axis else "by"
+        return f"{value} {relation} {dimension_label}"
 
     @staticmethod
     def _explanation(chart_type, objective, dimension, measure, aggregation, columns):

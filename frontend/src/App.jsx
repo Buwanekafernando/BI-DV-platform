@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import './App.css'
 import DatasetUpload from "./components/DatasetUpload";
 import DatasetList from "./components/DatasetList";
@@ -8,6 +8,7 @@ import Login from './components/Login';
 import { BRANDING } from "./config/branding";
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/useAuth';
+import api from "./services/api";
 
 const DatasetProfile = lazy(() => import("./components/DatasetProfile"));
 const Dashboard = lazy(() => import("./components/Dashboard"));
@@ -17,20 +18,59 @@ const MeasureBuilder = lazy(() => import("./components/MeasureBuilder"));
 function MainApp() {
   const { user, logout } = useAuth();
   const [datasetId, setDatasetId] = useState(null);
+  const [datasets, setDatasets] = useState([]);
+  const [datasetsLoading, setDatasetsLoading] = useState(false);
+  const [datasetsError, setDatasetsError] = useState("");
   const [currentView, setCurrentView] = useState("data"); // 'data', 'prep', 'modeling', 'dashboard', 'analytics'
   const [selectedDashboard, setSelectedDashboard] = useState(null);
+  const [openDashboardWizard, setOpenDashboardWizard] = useState(false);
+  const [wizardDatasetId, setWizardDatasetId] = useState(null);
+
+  const refreshDatasets = useCallback(async () => {
+    setDatasetsLoading(true);
+    setDatasetsError("");
+    try {
+      const response = await api.get("/datasets/");
+      setDatasets(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      setDatasetsError(error.response?.data?.detail || "Your authorized datasets could not be loaded.");
+    } finally {
+      setDatasetsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { if (user?.id) void refreshDatasets(); }, [user?.id, refreshDatasets]);
 
   const handleUploadSuccess = (id) => {
+    void refreshDatasets();
     setSelectedDashboard(null);
     setDatasetId(id);
     setCurrentView("data");
+    setOpenDashboardWizard(false);
   };
 
   const handleDashboardSelect = (dashboardId, dashboardData) => {
     setSelectedDashboard(dashboardData);
     setDatasetId(dashboardData.dataset_id); // If dashboard has a dataset
     setCurrentView("dashboard");
+    setOpenDashboardWizard(false);
   };
+
+  const handleDatasetChange = (id) => {
+    setSelectedDashboard(null);
+    setDatasetId(id || null);
+    setCurrentView("data");
+  };
+
+  const startGuidedDashboard = () => {
+    setWizardDatasetId(datasetId);
+    setSelectedDashboard(null);
+    setDatasetId(null);
+    setCurrentView("data");
+    setOpenDashboardWizard(true);
+  };
+
+  const selectedDatasetName = datasets.find(item => item.id === datasetId)?.name || "";
 
   // If not logged in, show Login screen
   if (!user) {
@@ -47,6 +87,13 @@ function MainApp() {
           <h1 className="header-title">{BRANDING.applicationName}</h1>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-lg)' }}>
+          <label className="app-dataset-picker">Selected dataset
+            <select aria-label="Selected dataset" value={datasetId || ""} onChange={event => handleDatasetChange(event.target.value)} disabled={datasetsLoading}>
+              <option value="">Choose a dataset</option>
+              {datasets.map(dataset => <option key={dataset.id} value={dataset.id}>{dataset.name}</option>)}
+            </select>
+          </label>
+          {datasetsError && <button className="app-dataset-retry" onClick={refreshDatasets} title={datasetsError}>Retry datasets</button>}
           <span style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>Welcome, <strong>{user.username || user.email}</strong></span>
           <button onClick={logout} className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}>Logout</button>
         </div>
@@ -60,7 +107,7 @@ function MainApp() {
             <div className="nav-section">
               <NavButton
                 active={false}
-                onClick={() => setDatasetId(null)}
+                onClick={() => { setDatasetId(null); setSelectedDashboard(null); setCurrentView("data"); }}
                 icon="🏠"
                 label="Home"
               />
@@ -116,13 +163,13 @@ function MainApp() {
                         <h3 style={{ marginBottom: 'var(--spacing-lg)', display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
                           <span>📄</span> Your Datasets
                         </h3>
-                        <DatasetList onSelect={handleUploadSuccess} />
+                        <DatasetList onSelect={handleUploadSuccess} onChanged={refreshDatasets} />
                       </div>
                       <div>
                         <h3 style={{ marginBottom: 'var(--spacing-lg)', display: 'flex', alignItems: 'center', gap: 'var(--spacing-sm)' }}>
                           <span>📂</span> Your Dashboards
                         </h3>
-                        <DashboardList onSelect={handleDashboardSelect} datasetId={datasetId} />
+                        <DashboardList onSelect={handleDashboardSelect} openCreate={openDashboardWizard} preferredDatasetId={wizardDatasetId} onCreateHandled={() => setOpenDashboardWizard(false)} />
                       </div>
                     </div>
                   </div>
@@ -139,7 +186,7 @@ function MainApp() {
 
                 {currentView === "dashboard" && (
                   <div className="fade-in">
-                    <Dashboard key={`${datasetId}-${selectedDashboard?.id || "new"}`} datasetId={datasetId} initialData={selectedDashboard} />
+                    <Dashboard key={`${datasetId}-${selectedDashboard?.id || "new"}`} datasetId={datasetId} datasetName={selectedDatasetName} initialData={selectedDashboard} onStartGuided={startGuidedDashboard} />
                   </div>
                 )}
 
@@ -147,13 +194,13 @@ function MainApp() {
 
                 {currentView === "prep" && (
                   <div className="fade-in">
-                    <DataPreparation datasetId={datasetId} />
+                    <DataPreparation datasetId={datasetId} datasetName={selectedDatasetName} />
                   </div>
                 )}
 
                 {currentView === "modeling" && (
                   <div className="fade-in">
-                    <MeasureBuilder datasetId={datasetId} />
+                    <MeasureBuilder datasetId={datasetId} datasetName={selectedDatasetName} />
                   </div>
                 )}
                 </Suspense>

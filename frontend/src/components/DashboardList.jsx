@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import api from "../services/api";
 import DashboardWizard from "./DashboardWizard";
 
-function DashboardList({ onSelect }) {
+function DashboardList({ onSelect, openCreate = false, preferredDatasetId, onCreateHandled }) {
   const [dashboards, setDashboards] = useState([]);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("recent");
@@ -27,7 +27,7 @@ function DashboardList({ onSelect }) {
     try { await api.post(`/dashboards/${id}/duplicate`); await refresh(); }
     catch (err) { setError(err.response?.data?.detail || "Dashboard could not be duplicated."); }
   };
-  if (creating) return <DashboardWizard onCancel={() => setCreating(false)} onCreate={draft => onSelect(null, draft)} />;
+  if (creating || openCreate) return <DashboardWizard preferredDatasetId={preferredDatasetId} onCancel={() => { setCreating(false); onCreateHandled?.(); }} onCreate={draft => onSelect(null, draft)} />;
 
   return <section className="dashboard-list-container">
     <div className="dashboard-list-heading"><div><span className="eyebrow">YOUR WORKSPACE</span><h2>Dashboards</h2><p>Open a saved dashboard or create a new guided or manual workspace.</p></div><button className="btn btn-primary" onClick={() => setCreating(true)}>Create dashboard</button></div>

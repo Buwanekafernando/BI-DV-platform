@@ -10,7 +10,7 @@ const objectives = [["performance_monitoring", "Performance monitoring"], ["tren
 const audiences = [["senior_management", "Senior management"], ["department_managers", "Department managers"], ["business_analysts", "Business analysts"], ["operational_employees", "Operational employees"], ["custom", "Custom audience"]];
 const layouts = [["recommended", "Recommended automatic"], ["kpi_first", "KPI-first"], ["executive_overview", "Executive overview"], ["analytical_grid", "Analytical grid"], ["detailed_reporting", "Detailed reporting"], ["blank", "Blank / custom"]];
 
-function DashboardWizard({ onCreate, onCancel }) {
+function DashboardWizard({ onCreate, onCancel, preferredDatasetId }) {
   const [datasets, setDatasets] = useState([]);
   const [step, setStep] = useState(0);
   const [form, setForm] = useState({ dataset_id: "", dataset_view: "transformed", industry: "general_business", industry_label: "", purpose: "executive_management", objectives: ["performance_monitoring", "category_comparison", "trend_analysis"], audience: "senior_management", audience_label: "", detail: "balanced", layout: "recommended", theme: "Corporate Light" });
@@ -18,7 +18,7 @@ function DashboardWizard({ onCreate, onCancel }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => { api.get("/datasets/").then(response => { setDatasets(response.data || []); if (response.data?.length) setForm(current => ({ ...current, dataset_id: current.dataset_id || response.data[0].id })); }).catch(err => setError(err.response?.data?.detail || "Could not load your datasets.")); }, []);
+  useEffect(() => { api.get("/datasets/").then(response => { setDatasets(response.data || []); if (response.data?.length) setForm(current => ({ ...current, dataset_id: current.dataset_id || (response.data.some(item => item.id === preferredDatasetId) ? preferredDatasetId : response.data[0].id) })); }).catch(err => setError(err.response?.data?.detail || "Could not load your datasets.")); }, [preferredDatasetId]);
   const change = (key, value) => setForm(current => ({ ...current, [key]: value }));
   const generate = async () => {
     setBusy(true); setError("");
@@ -30,7 +30,7 @@ function DashboardWizard({ onCreate, onCancel }) {
   };
   const toggleComponent = id => setBlueprint(current => ({ ...current, components: current.components.map(component => component.component_id === id ? { ...component, accepted: component.accepted === false } : component) }));
   const apply = () => {
-    const components = (blueprint?.components || []).filter(component => component.accepted !== false).map(component => ({ ...component.configuration, component_id: component.component_id, title: component.title, component_type: component.component_type }));
+    const components = (blueprint?.components || []).filter(component => component.accepted !== false).map(component => ({ ...component.configuration, component_id: component.component_id, title: component.title, title_mode: component.component_type === "chart" ? "auto" : component.configuration?.title_mode, component_type: component.component_type }));
     onCreate({ dataset_id: form.dataset_id, mode: "guided", blueprint, charts: components, name: blueprint.title, filters: {}, layout: { version: 1, grid: blueprint.layout, dashboard_config: { ...blueprint.preferences, sections: blueprint.sections, description: blueprint.description, branding: {} }, theme: { name: form.theme } } });
   };
   const field = (label, key, items) => <label className="wizard-field">{label}<select value={form[key]} onChange={event => change(key, event.target.value)}>{items.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>;

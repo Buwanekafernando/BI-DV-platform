@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
     Tooltip, XAxis, YAxis,
@@ -37,15 +37,18 @@ function DatasetProfile({ datasetId }) {
     const [tabError, setTabError] = useState("");
     const [distributionColumn, setDistributionColumn] = useState("");
     const [downloadError, setDownloadError] = useState("");
+    const profileRequest = useRef(0);
 
-    const loadProfile = useCallback(async (append = false, offset = 0) => {
+    const loadProfile = useCallback(async (append = false, offset = 0, requestVersion) => {
         if (!datasetId) return;
+        const requestId = requestVersion ?? ++profileRequest.current;
         setLoading(true);
         setError("");
         try {
             const response = await api.get(`/datasets/${datasetId}/profile`, {
                 params: { view, bins: 20, category_limit: 10, column_offset: offset, column_limit: 100 },
             });
+            if (requestId !== profileRequest.current) return;
             setProfile((previous) => append && previous ? {
                 ...response.data,
                 columns: [...previous.columns, ...response.data.columns],
@@ -54,14 +57,18 @@ function DatasetProfile({ datasetId }) {
                 setSelectedColumnName((current) => append ? (current || response.data.columns[0].name) : response.data.columns[0].name);
             }
         } catch (err) {
-            setError(err.response?.data?.detail || "Could not load the dataset profile. Please try again.");
+            if (requestId === profileRequest.current) setError(err.response?.data?.detail || "Could not load the dataset profile. Please try again.");
         } finally {
-            setLoading(false);
+            if (requestId === profileRequest.current) setLoading(false);
         }
     }, [datasetId, view]);
 
     useEffect(() => {
-        loadProfile(false);
+        profileRequest.current += 1;
+        setProfile(null); setPreview(null); setCorrelation(null); setComparison(null); setSelectedColumnName("");
+        setError(""); setTabError(""); setSearch(""); setDistributionColumn("");
+        void loadProfile(false, 0, profileRequest.current);
+        return () => { profileRequest.current += 1; };
     }, [datasetId, view, loadProfile]);
 
     useEffect(() => {

@@ -25,7 +25,8 @@ async def preview_measures(
     
     try:
         measures = [m.dict() for m in measures_update.measures]
-        result = QueryEngine.preview_data(dataset.file_path, 50, transformations, measures)
+        selected_transformations = transformations if measures_update.view == "transformed" else []
+        result = QueryEngine.preview_data(dataset.file_path, 50, selected_transformations, measures)
         return result
     except Exception as e:
         raise HTTPException(

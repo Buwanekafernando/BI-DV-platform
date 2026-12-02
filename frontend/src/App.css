@@ -35,6 +35,11 @@
   letter-spacing: 0.05em;
 }
 
+.app-dataset-picker { display: grid; gap: 3px; color: #526273; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.app-dataset-picker select { max-width: 250px; min-width: 150px; padding: 7px 9px; border: 1px solid #d5dee6; border-radius: 7px; background: #fff; color: #172033; font-size: 12px; text-transform: none; }
+.app-dataset-retry { padding: 6px 9px; border: 1px solid #f0c7c6; border-radius: 7px; background: #fff4f3; color: #9a3029; font-size: 11px; }
+@media(max-width: 780px) { .app-header { gap: 8px; padding: 0 10px; } .app-header>div:first-child { min-width: 0; } .app-header .header-title { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; } .app-dataset-picker select { max-width: 150px; min-width: 115px; } }
+
 /* Main Content Area */
 .app-body {
   display: flex;

@@ -67,14 +67,48 @@ class NumericColumnProfile(ColumnProfile):
     q25: Optional[float] = None
     q75: Optional[float] = None
 
+class DataQualityIssue(BaseModel):
+    issue_type: str
+    code: str
+    severity: str
+    scope: str
+    column: Optional[str] = None
+    affected_count: int
+    affected_percentage: Optional[float] = None
+    affected_unit: str
+    detection_method: str
+    explanation: str
+    message: str
+    supporting_statistics: Dict[str, Any] = Field(default_factory=dict)
+
 class DataProfileResponse(BaseModel):
     dataset_id: str
+    view: Optional[str] = None
     total_rows: int
     total_columns: int
     columns: List[Dict[str, Any]]
     numeric_columns: List[str]
     categorical_columns: List[str]
     date_columns: List[str]
+    file_size_bytes: int = 0
+    estimated_memory_bytes: int = 0
+    memory_estimate_method: Optional[str] = None
+    statistics_scope: Optional[str] = None
+    column_type_counts: Dict[str, int] = Field(default_factory=dict)
+    boolean_columns: List[str] = Field(default_factory=list)
+    text_columns: List[str] = Field(default_factory=list)
+    potential_identifier_columns: List[str] = Field(default_factory=list)
+    constant_columns: List[str] = Field(default_factory=list)
+    high_cardinality_columns: List[str] = Field(default_factory=list)
+    missing_value_count: int = 0
+    missing_value_percentage: Optional[float] = None
+    duplicate_row_count: int = 0
+    duplicate_row_percentage: Optional[float] = None
+    complete_row_count: int = 0
+    incomplete_row_count: int = 0
+    data_quality: Dict[str, Any] = Field(default_factory=dict)
+    potential_issues: List[DataQualityIssue] = Field(default_factory=list)
+    column_pagination: Dict[str, Any] = Field(default_factory=dict)
 
 # ============= Query Schemas =============
 class AggregationType(str, Enum):

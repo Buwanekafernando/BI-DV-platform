@@ -47,12 +47,17 @@
 .profile-legend i { border-radius: 3px; height: 9px; width: 9px; }
 .profile-legend b { color: #273c4c; margin-left: auto; }
 .profile-issues { display: grid; gap: 8px; }
-.profile-issue { align-items: center; background: #f8fafb; border: 1px solid #e8edf0; border-radius: 9px; display: grid; gap: 11px; grid-template-columns: 25px minmax(0, 1fr) auto; padding: 11px 12px; }
+.profile-issue { align-items: start; background: #f8fafb; border: 1px solid #e8edf0; border-radius: 9px; display: grid; gap: 11px; grid-template-columns: 25px minmax(0, 1fr) auto; padding: 11px 12px; }
 .profile-issue-mark { align-items: center; background: #edf2f5; border-radius: 50%; color: #536879; display: flex; font-size: .72rem; font-weight: 800; height: 22px; justify-content: center; width: 22px; }
 .severity-warning .profile-issue-mark { background: #fff2d2; color: #785900; }
 .profile-issue strong { color: #344858; font-size: .79rem; }
 .profile-issue p { color: #6b7986; font-size: .73rem; line-height: 1.4; margin: 3px 0 0; }
-.profile-issue > b { color: #334a5a; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.profile-issue-count { color: #334a5a; display: flex; flex-direction: column; font-size: .8rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.profile-issue-count small { color: #637482; font-size: .68rem; }
+.profile-issue-details { color: #536879; font-size: .7rem; grid-column: 2 / -1; line-height: 1.45; }
+.profile-issue-details summary { cursor: pointer; font-weight: 650; }
+.profile-issue-details p { margin: 6px 0; }
+.profile-issue-details pre { background: #eef2f4; border-radius: 5px; color: #344858; margin: 6px 0 0; max-height: 160px; overflow: auto; padding: 8px; white-space: pre-wrap; }
 .profile-method-note, .profile-detection-note { color: #768390; font-size: .72rem; line-height: 1.5; margin: 12px 0 0; }
 .profile-column-layout { align-items: start; display: grid; gap: 15px; grid-template-columns: minmax(350px, 1.05fr) minmax(340px, .95fr); }
 .profile-column-table-panel { min-width: 0; }

@@ -1,208 +1,33 @@
-## 📊 BOC Data Visualization AND BI Platform
+# BOC Data Visualization and BI Platform
 
-- A web-based BOC Data Visualization  and BI Platform that enables users to upload datasets, perform data preparation, create calculated measures, generate interactive visualizations, build dashboards, and export analytical reports.
+A self-service analytics application built with React, FastAPI, pandas, SQLAlchemy, and Microsoft SQL Server. Users can upload CSV datasets, inspect profiles, prepare data, define measures, create charts, and save dashboards.
 
-- The system is designed similar to modern BI tools such as Microsoft Power BI and Tableau, supporting a complete analytics workflow from data ingestion to reporting.
+## Requirements
 
-## 🚀 Features
+- Python 3.9 or newer
+- Node.js 18 or newer
+- Microsoft SQL Server and the matching Microsoft ODBC Driver
 
--📂 Dataset Upload (CSV support)
+## Backend setup
 
--🔍 Automatic Data Profiling
+1. Create and activate a Python virtual environment.
+2. Install backend packages: `pip install -r requirements.txt` from the `backend` directory.
+3. Copy `backend/.env.example` to `backend/.env` and configure `DATABASE_URL` for the existing SQL Server database. Set `SECRET_KEY` to a unique random value of at least 32 characters.
+4. Start from the `backend` directory with `uvicorn main:app --reload`.
 
--🛠 Data Preparation (Create Calculated Columns)
+The API runs at `http://127.0.0.1:8000`; interactive documentation is at `/docs`. Startup uses SQLAlchemy `create_all`, which creates missing mapped tables but does not alter existing table definitions. No migration is run.
 
--📐 Data Modeling (Custom Measures)
+## Frontend setup
 
--📊 Interactive Chart Creation (Bar, Line, etc.)
+1. Copy `frontend/.env.example` to `frontend/.env.local` and configure `VITE_API_BASE_URL` if the API is not at its default address.
+2. From the `frontend` directory, run `npm install` and `npm run dev`.
 
--📋 Dashboard Builder (Multi-chart layout)
+Vite prints the local frontend address after startup. `npm run build` creates a production build and `npm run lint` runs ESLint.
 
--📤 Export to PNG and PDF
+## Data and generated files
 
--🗄 Microsoft SQL Server Integration
+New uploads and generated reports are local files under the backend storage directories and are ignored by Git. Existing tracked CSV samples are preserved. Do not add credentials or customer datasets to commits. The application preserves uploaded source CSV files when applying saved transformation definitions.
 
--⚡ FastAPI Backend with REST APIs
+## Current scope
 
--🎨 React-based Professional UI
-
-## 🏗 Tech Stack
--Frontend
-
-  - React (JavaScript)
-
-  - Axios (API communication)
-
-  - CSS / Custom Styling
-
-  - Charting Library (e.g., Chart.js or Recharts)
-
-- Backend
-
-  - FastAPI (Python)
-
-  - Pandas (Data Processing & Query Engine)
-
-  - SQLAlchemy (ORM)
-
-  - Uvicorn (ASGI Server)
-
-## Database
-
-  - Microsoft SQL Server (MSSQL)
-
-  - Reporting
-
-  - ReportLab (PDF generation)
-
-## 📦 System Architecture
-
-Frontend (React)
-⬇ REST API
-Backend (FastAPI)
-⬇
-Data Processing Engine (Pandas)
-⬇
-Microsoft SQL Server Database
-
-## 💻 Prerequisites
-
-Before running the project, ensure the following are installed:
-
-1. Node.js (v18+ recommended)
-
-Download: https://nodejs.org/
-
-2. Python (v3.9+ recommended)
-
-Download: https://www.python.org/
-
-3. Microsoft SQL Server
-
-Install:
-
-SQL Server
-
-SQL Server Management Studio (SSMS)
-
-## 🔧 Installation & Setup
-1️⃣ Clone the Repository
-git clone https://github.com/your-username/bi-analytics-platform.git
-cd bi-analytics-platform
-
-## ⚙ Backend Setup (FastAPI)
-1. Navigate to backend folder
-cd backend
-
-2. Create virtual environment
-python -m venv venv
-
-
-Activate virtual environment:
-
-Windows:
-
-venv\Scripts\activate
-
-
-Mac/Linux:
-
-source venv/bin/activate
-
-3. Install dependencies
-pip install -r requirements.txt
-
-
-If requirements.txt is not available:
-
-pip install fastapi uvicorn pandas sqlalchemy pyodbc reportlab python-multipart
-
-4. Configure Database Connection
-
-Update the database connection string in your configuration file:
-
-DATABASE_URL = "mssql+pyodbc://username:password@server/database?driver=ODBC+Driver+17+for+SQL+Server"
-
-
-Ensure:
-
-Database is created
-
-Tables are migrated
-
-ODBC Driver for SQL Server is installed
-
-5. Run Backend Server
-uvicorn main:app --reload
-
-
-Backend will run at:
-
-http://127.0.0.1:8000
-
-
-Swagger API Docs:
-
-http://127.0.0.1:8000/docs
-
-## 🌐 Frontend Setup (React)
-1. Navigate to frontend folder
-cd frontend
-
-2. Install dependencies
-npm install
-
-3. Start development server
-npm start
-
-
-Frontend will run at:
-
-http://localhost:3000
-
-▶ How to Use the System
-
-Open the frontend in your browser.
-
-Upload a CSV dataset.
-
-Perform Data Preparation (create calculated columns if needed).
-
-Create Data Modeling measures.
-
-Build charts by selecting dimensions and measures.
-
-Add charts to dashboards.
-
-Export dashboards as PNG or PDF.
-
-## 📁 Project Structure
-bi-analytics-platform/
-│
-├── backend/
-│   ├── main.py
-│   ├── models/
-│   ├── services/
-│   ├── routes/
-│   └── requirements.txt
-│
-├── frontend/
-│   ├── src/
-│   ├── components/
-│   ├── services/
-│   └── package.json
-│
-└── README.md
-
-## 🛠 Development Notes
-
-Currently runs in localhost development environment.
-
-Designed to be deployable as a full enterprise software system.
-
-Measures and calculated columns are stored as metadata.
-
-Raw datasets remain unchanged.
-## License
-
-MIT
+The repository is an active development project. Some advanced analytics, sharing, and report-generation paths are incomplete; consult the implementation before relying on those features in production.

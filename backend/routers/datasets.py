@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List
 import os
 import uuid
-import shutil
+from pathlib import Path
 from database import get_db
 
 
@@ -12,7 +12,6 @@ from models.schemas import DatasetUploadResponse, DatasetMetadata, DataProfileRe
 from utils.auth import get_current_user
 from utils.dataset_manager import DatasetManager
 from utils.validators import validate_csv_file
-from services.data_profiler import DataProfiler
 from config import settings
 
 router = APIRouter(prefix="/datasets", tags=["Datasets"])
@@ -24,50 +23,62 @@ async def upload_dataset(
     db: Session = Depends(get_db)
 ):
     """Upload a CSV dataset"""
-    # Validate file type
-    if not file.filename.endswith(".csv"):
+    original_filename = Path(file.filename or "").name
+    if not original_filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only CSV files are allowed"
         )
-    
+
     # Generate unique dataset ID
     dataset_id = str(uuid.uuid4())
     file_path = os.path.join(settings.UPLOAD_DIR, f"{dataset_id}.csv")
-    
-    # Save file
+
+    # Enforce the configured limit while streaming so oversized requests are
+    # rejected before they can consume unbounded disk space.
+    bytes_written = 0
+    max_size = settings.MAX_UPLOAD_SIZE
     try:
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        with open(file_path, "xb") as destination:
+            while chunk := await file.read(1024 * 1024):
+                bytes_written += len(chunk)
+                if bytes_written > max_size:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"File size exceeds the {max_size // (1024 * 1024)}MB limit"
+                    )
+                destination.write(chunk)
+
+        validate_csv_file(file_path, max_size)
+
+        dataset = Dataset(
+            id=dataset_id,
+            user_id=str(current_user.id),
+            name=original_filename,
+            file_path=file_path,
+            schema_json=None  # Will be updated during profiling
+        )
+
+        db.add(dataset)
+        db.commit()
+        db.refresh(dataset)
+    except HTTPException:
+        db.rollback()
+        if os.path.exists(file_path):
+            os.remove(file_path)
+        raise
     except Exception as e:
+        db.rollback()
+        if os.path.exists(file_path):
+            os.remove(file_path)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error saving file: {str(e)}"
+            detail=f"Unable to save dataset: {str(e)}"
         )
-    
-    # Validate CSV
-    validate_csv_file(file_path, settings.MAX_UPLOAD_SIZE // (1024 * 1024))
-    
-    # Get file size and row count
-    file_size = os.path.getsize(file_path)
-    row_count = DataProfiler.get_row_count(file_path)
-    
-    # Create database record
-    dataset = Dataset(
-        id=dataset_id,
-        user_id=str(current_user.id),
-        name=file.filename,
-        file_path=file_path,
-        schema_json=None  # Will be updated during profiling
-    )
-    
-    db.add(dataset)
-    db.commit()
-    db.refresh(dataset)
-    
+
     return DatasetUploadResponse(
         dataset_id=dataset_id,
-        name=file.filename,
+        name=original_filename,
         message="File uploaded successfully"
     )
 

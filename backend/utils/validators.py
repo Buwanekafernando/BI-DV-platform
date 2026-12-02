@@ -1,28 +1,34 @@
+import os
+
 import pandas as pd
 from typing import Any, List
 from fastapi import HTTPException
 from models.schemas import FilterCondition
 
-def validate_csv_file(file_path: str, max_size_mb: int = 50) -> bool:
+def validate_csv_file(file_path: str, max_size_bytes: int = 50 * 1024 * 1024) -> bool:
     """Validate CSV file size and format"""
-    import os
-    
     # Check file exists
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     
     # Check file size
     file_size = os.path.getsize(file_path)
-    if file_size > max_size_mb * 1024 * 1024:
+    if file_size == 0:
+        raise HTTPException(status_code=400, detail="The uploaded CSV file is empty")
+    if file_size > max_size_bytes:
         raise HTTPException(
-            status_code=400,
-            detail=f"File size exceeds {max_size_mb}MB limit"
+            status_code=413,
+            detail=f"File size exceeds the {max_size_bytes // (1024 * 1024)}MB limit"
         )
     
     # Try to read CSV
     try:
-        pd.read_csv(file_path, nrows=5)
+        sample = pd.read_csv(file_path, nrows=5)
+        if len(sample.columns) == 0:
+            raise HTTPException(status_code=400, detail="The CSV file must contain a header row")
         return True
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=400,

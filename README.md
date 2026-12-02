@@ -1,4 +1,4 @@
-# BOC Data Visualization and BI Platform
+#  Data Visualization and BI Platform
 
 A self-service analytics application built with React, FastAPI, pandas, SQLAlchemy, and Microsoft SQL Server. Users can upload CSV datasets, inspect profiles, prepare data, define measures, create charts, and save dashboards.
 

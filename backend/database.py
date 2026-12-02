@@ -20,33 +20,17 @@ def get_db():
         db.close()
 
 def execute_query(query, params=None):
-    with engine.connect() as conn:
-        if params is None:
-            result = conn.execute(text(query))
-        elif isinstance(params, (list, tuple)):
-            result = conn.exec_driver_sql(query, params)
-        else:
-            result = conn.execute(text(query), params)
-        conn.commit()
-        return result
+    with engine.begin() as conn:
+        result = conn.execute(text(query), params or {})
+        return result.fetchall() if result.returns_rows else result.rowcount
 
 def fetch_all(query, params=None):
     with engine.connect() as conn:
-        if params is None:
-            result = conn.execute(text(query))
-        elif isinstance(params, (list, tuple)):
-            result = conn.exec_driver_sql(query, params)
-        else:
-            result = conn.execute(text(query), params)
+        result = conn.execute(text(query), params or {})
         return [dict(row._mapping) for row in result.fetchall()]
 
 def fetch_one(query, params=None):
     with engine.connect() as conn:
-        if params is None:
-            result = conn.execute(text(query))
-        elif isinstance(params, (list, tuple)):
-            result = conn.exec_driver_sql(query, params)
-        else:
-            result = conn.execute(text(query), params)
+        result = conn.execute(text(query), params or {})
         row = result.fetchone()
         return dict(row._mapping) if row else None

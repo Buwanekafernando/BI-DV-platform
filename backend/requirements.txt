@@ -3,8 +3,8 @@ uvicorn[standard]
 pandas
 numpy
 python-multipart
-sqlalchemy
-pyodbc
+SQLAlchemy>=2.0,<3.0
+psycopg[binary]>=3.2,<4.0
 alembic
 python-jose[cryptography]
 passlib[bcrypt]

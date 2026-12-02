@@ -38,14 +38,30 @@ class Settings(BaseSettings):
     REPORT_DIR: str = "reports"
     MAX_UPLOAD_SIZE: int = 50 * 1024 * 1024  # 50 MB
 
+    # Profiling inference thresholds and in-memory bounds.
+    PROFILE_NUMERIC_PARSE_THRESHOLD: float = 0.90
+    PROFILE_DATE_PARSE_THRESHOLD: float = 0.80
+    PROFILE_HIGH_CARDINALITY_MIN_UNIQUE: int = 50
+    PROFILE_HIGH_CARDINALITY_RATIO: float = 0.50
+    PROFILE_IDENTIFIER_MIN_VALUES: int = 20
+    PROFILE_IDENTIFIER_UNIQUENESS_RATIO: float = 0.98
+    PROFILE_CORRELATION_MAX_COLUMNS: int = 30
+    PROFILE_CORRELATION_SAMPLE_ROWS: int = 50_000
+    PROFILE_MAX_ROWS: int = 500_000
+    PROFILE_MAX_COLUMNS: int = 500
+    PROFILE_MAX_CELLS: int = 10_000_000
+
     @field_validator("DATABASE_URL")
     @classmethod
     def database_url_must_be_configured(cls, value: str) -> str:
-        if not value.strip() or any(
-            placeholder in value.upper()
-            for placeholder in ("USER:PASSWORD", "@SERVER/", "/DATABASE?")
+        normalized = value.strip()
+        if not normalized.startswith("postgresql+psycopg://") or any(
+            placeholder in normalized.upper()
+            for placeholder in ("USERNAME:PASSWORD", "USER:PASSWORD", "@SERVER/", "/DATABASE")
         ):
-            raise ValueError("DATABASE_URL must point to the existing SQL Server database")
+            raise ValueError(
+                "DATABASE_URL must be a configured PostgreSQL URL using the psycopg driver"
+            )
         return value
 
     @field_validator("SECRET_KEY")
@@ -56,6 +72,33 @@ class Settings(BaseSettings):
             "your_super_secret_key_change_this_in_production",
         }:
             raise ValueError("SECRET_KEY must be a unique value with at least 32 characters")
+        return value
+
+    @field_validator(
+        "PROFILE_NUMERIC_PARSE_THRESHOLD",
+        "PROFILE_DATE_PARSE_THRESHOLD",
+        "PROFILE_HIGH_CARDINALITY_RATIO",
+        "PROFILE_IDENTIFIER_UNIQUENESS_RATIO",
+    )
+    @classmethod
+    def profiling_ratios_must_be_probabilities(cls, value: float) -> float:
+        if not 0 < value <= 1:
+            raise ValueError("Profiling ratio thresholds must be greater than 0 and no greater than 1")
+        return value
+
+    @field_validator(
+        "PROFILE_HIGH_CARDINALITY_MIN_UNIQUE",
+        "PROFILE_IDENTIFIER_MIN_VALUES",
+        "PROFILE_CORRELATION_MAX_COLUMNS",
+        "PROFILE_CORRELATION_SAMPLE_ROWS",
+        "PROFILE_MAX_ROWS",
+        "PROFILE_MAX_COLUMNS",
+        "PROFILE_MAX_CELLS",
+    )
+    @classmethod
+    def profiling_limits_must_be_positive(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Profiling limits must be positive integers")
         return value
 
 settings = Settings()

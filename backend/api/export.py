@@ -12,7 +12,7 @@ def export_dashboard_pdf(
     dashboard_id: str,
     user=Depends(get_current_user) #Get the current authenticated user
 ):
-    dashboard = get_dashboard(dashboard_id, user["id"])
+    dashboard = get_dashboard(dashboard_id, user)
 
     output_path = f"exports/dashboard_{dashboard_id}.pdf"
     os.makedirs("exports", exist_ok=True)

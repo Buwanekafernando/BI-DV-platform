@@ -21,7 +21,7 @@ async def generate_pdf_report(
     db: Session = Depends(get_db)
 ):
     """Generate PDF report of dashboard"""
-    dashboard = get_dashboard(dashboard_id, str(current_user.id))
+    dashboard = get_dashboard(dashboard_id, current_user)
     if not dashboard:
         raise HTTPException(status_code=404, detail="Dashboard not found")
     

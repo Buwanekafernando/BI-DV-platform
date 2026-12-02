@@ -1,5 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Float, Text
-from sqlalchemy.dialects.mssql import UNIQUEIDENTIFIER
+from sqlalchemy import Column, String, DateTime, ForeignKey, Text, Uuid, text
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from database import Base
@@ -7,7 +6,7 @@ from database import Base
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(UNIQUEIDENTIFIER, primary_key=True, server_default=func.newid())
+    id = Column(Uuid(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()"))
     username = Column(String, nullable=False)
     email = Column(String, nullable=False)
     password_hash = Column(String, nullable=False)
@@ -19,8 +18,8 @@ class User(Base):
 class Dataset(Base):
     __tablename__ = "datasets"
 
-    id = Column(UNIQUEIDENTIFIER, primary_key=True, server_default=func.newid())
-    user_id = Column(UNIQUEIDENTIFIER, ForeignKey("users.id"), nullable=True)
+    id = Column(Uuid(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()"))
+    user_id = Column(Uuid(as_uuid=False), ForeignKey("users.id"), nullable=True)
     name = Column(String, nullable=False)
     file_path = Column(String, nullable=False)
     schema_json = Column(String, nullable=True)  # Updated to match SQL
@@ -34,9 +33,9 @@ class Dataset(Base):
 class Dashboard(Base):
     __tablename__ = "dashboards"
 
-    id = Column(UNIQUEIDENTIFIER, primary_key=True, server_default=func.newid())
-    user_id = Column(UNIQUEIDENTIFIER, ForeignKey("users.id"), nullable=True)
-    dataset_id = Column(UNIQUEIDENTIFIER, ForeignKey("datasets.id"), nullable=False)
+    id = Column(Uuid(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()"))
+    user_id = Column(Uuid(as_uuid=False), ForeignKey("users.id"), nullable=True)
+    dataset_id = Column(Uuid(as_uuid=False), ForeignKey("datasets.id"), nullable=False)
     name = Column(String, nullable=False)
     filters = Column(String, nullable=True) # JSON
     charts = Column(String, nullable=True)  # JSON
@@ -51,8 +50,8 @@ class Dashboard(Base):
 class Report(Base):
     __tablename__ = "reports"
 
-    id = Column(UNIQUEIDENTIFIER, primary_key=True, server_default=func.newid())
-    dashboard_id = Column(UNIQUEIDENTIFIER, ForeignKey("dashboards.id"), nullable=False)
+    id = Column(Uuid(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()"))
+    dashboard_id = Column(Uuid(as_uuid=False), ForeignKey("dashboards.id"), nullable=False)
     report_type = Column(String, nullable=False)  # pdf, png, etc.
     file_path = Column(String, nullable=False)
     created_at = Column(DateTime, server_default=func.now())
@@ -62,9 +61,9 @@ class Report(Base):
 class DashboardShare(Base):
     __tablename__ = "dashboard_shares"
 
-    id = Column(UNIQUEIDENTIFIER, primary_key=True, server_default=func.newid())
-    dashboard_id = Column(UNIQUEIDENTIFIER, ForeignKey("dashboards.id"), nullable=False)
-    shared_with_user_id = Column(UNIQUEIDENTIFIER, ForeignKey("users.id"), nullable=False)
+    id = Column(Uuid(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()"))
+    dashboard_id = Column(Uuid(as_uuid=False), ForeignKey("dashboards.id"), nullable=False)
+    shared_with_user_id = Column(Uuid(as_uuid=False), ForeignKey("users.id"), nullable=False)
     permission = Column(String, default="view")  # view, edit
     shared_at = Column(DateTime, server_default=func.now())
 

@@ -1,8 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from contextlib import asynccontextmanager
-from database import engine, Base
 from config import settings
 
 
@@ -19,21 +17,11 @@ from routers import (
 from api import export
 from api import sharing
 
-# Create database tables
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Startup
-    Base.metadata.create_all(bind=engine)
-    yield
-    # Shutdown
-    pass
-
 # Initialize FastAPI app
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="BI Analytics Platform - Power BI-like data analysis and visualization",
     version="1.0.0",
-    lifespan=lifespan
 )
 
 # Configure CORS

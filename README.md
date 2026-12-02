@@ -15,7 +15,7 @@ A self-service analytics application built with React, FastAPI, pandas, and SQLA
 3. Create a PostgreSQL role and database. See [backend setup instructions](backend/README.md#postgresql-prerequisites).
 4. Copy `backend/.env.example` to `backend/.env`; configure `DATABASE_URL` for PostgreSQL and retain a unique `SECRET_KEY` of at least 32 characters.
 5. From `backend`, initialize the verified database with `python init_db.py --expected-database boc_bi_platform`.
-6. From `backend`, start the API with `uvicorn main:app --reload`.
+6. From `backend`, start the API with `python -m uvicorn main:app --host 127.0.0.1 --port 8000`.
 
 The API runs at `http://127.0.0.1:8000`; interactive documentation is at `/docs`. Startup does not create or alter tables. The guarded initializer creates missing mapped tables only and does not migrate existing records.
 

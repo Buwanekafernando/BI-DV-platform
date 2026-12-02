@@ -1,8 +1,8 @@
-import { useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
 import api from "../services/api";
-import ChartBuilder from "./ChartBuilder";
 import FilterPanel from "./FilterPanel";
-import html2canvas from "html2canvas";
+
+const ChartBuilder = lazy(() => import("./ChartBuilder"));
 
 function Dashboard({ datasetId, initialData }) {
     const [charts, setCharts] = useState(() => (initialData?.charts || []).map((chart, index) => ({
@@ -44,6 +44,7 @@ function Dashboard({ datasetId, initialData }) {
         if (!canvas) return;
 
         try {
+            const { default: html2canvas } = await import("html2canvas");
             const image = await html2canvas(canvas, {
                 useCORS: true,
                 backgroundColor: "#ffffff",
@@ -64,17 +65,11 @@ function Dashboard({ datasetId, initialData }) {
             name: dashboardName,
             dataset_id: datasetId,
             filters: filters,
-            charts: charts.map(c => ({
-                title: c.title,
-                chart_type: c.chart_type,
-                x_axis: c.x_axis,
-                y_axis: c.y_axis,
-                sub_group: c.sub_group,
-                secondary_y_axis: c.secondary_y_axis,
-                aggregation: c.aggregation,
-                is_stacked: c.is_stacked,
-                bins: c.bins
-            })),
+            charts: charts.map(c => {
+                const savedConfig = { ...c };
+                delete savedConfig.id;
+                return savedConfig;
+            }),
             layout: { columns: 2 }
         };
 
@@ -171,6 +166,7 @@ function Dashboard({ datasetId, initialData }) {
                                 title="Remove Chart"
                             >✖</button>
                         </div>
+                        <Suspense fallback={<div style={{ minHeight: 300, display: "grid", placeItems: "center", color: "#64748b" }}>Loading visualization tools…</div>}>
                         <ChartBuilder
                             datasetId={datasetId}
                             chartId={chart.id}
@@ -179,6 +175,7 @@ function Dashboard({ datasetId, initialData }) {
                             onUpdate={updateChart}
                             onInteract={handleChartInteract}
                         />
+                        </Suspense>
                     </div>
                 ))}
             </div>

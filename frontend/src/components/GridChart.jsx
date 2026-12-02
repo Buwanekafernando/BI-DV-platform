@@ -1,5 +1,7 @@
-import ChartBuilder from "./ChartBuilder";
+import { lazy, Suspense } from "react";
 import "../styles/grid.css";
+
+const ChartBuilder = lazy(() => import("./ChartBuilder"));
 
 function GridChart({ datasetId }) {
   return (
@@ -7,7 +9,9 @@ function GridChart({ datasetId }) {
       <div className="chart-header" style={{ cursor: "move", padding: "8px" }}>
         Chart
       </div>
-      <ChartBuilder datasetId={datasetId} />
+      <Suspense fallback={<div style={{ padding: 16 }}>Loading chart…</div>}>
+        <ChartBuilder datasetId={datasetId} />
+      </Suspense>
     </div>
   );
 }

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import api from "../services/api";
-import GridDashboard from "./GridDashboard";
+
+const GridDashboard = lazy(() => import("./GridDashboard"));
 
 function DashboardList({ onSelect, datasetId }) {
     const [dashboards, setDashboards] = useState([]);
@@ -65,7 +66,9 @@ function DashboardList({ onSelect, datasetId }) {
 
             {datasetId && (
                 <div style={{ marginTop: "20px", borderTop: "1px solid var(--border-color)", paddingTop: "20px" }}>
-                    <GridDashboard datasetId={datasetId} />
+                    <Suspense fallback={<p style={{ color: "#64748b" }}>Loading dashboard grid…</p>}>
+                        <GridDashboard datasetId={datasetId} />
+                    </Suspense>
                 </div>
             )}
         </div>

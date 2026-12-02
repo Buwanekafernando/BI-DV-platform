@@ -2,12 +2,66 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from database import get_db
 from models.db_models import User
-from models.schemas import ChartRequest, ChartResponse
+from models.schemas import ChartRequest, ChartResponse, VisualizationRequest
 from utils.auth import get_current_user
 from utils.dataset_manager import DatasetManager
 from services.chart_formatter import ChartFormatter
+from services.visualization_service import VisualizationError, VisualizationService
+from services.chart_recommender import ChartRecommender
+from services.data_profiler import DataProfiler
 
 router = APIRouter(prefix="/charts", tags=["Charts"])
+
+
+@router.get("/{dataset_id}/recommendations")
+async def get_chart_recommendations(
+    dataset_id: str,
+    objective: str | None = None,
+    view: str = "transformed",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    dataset = DatasetManager.verify_dataset_access(db, dataset_id, current_user)
+    try:
+        frame = VisualizationService.load_view(dataset, view)
+        import json
+        measures = json.loads(dataset.measures) if dataset.measures else []
+        return ChartRecommender.recommend(frame, objective=objective, measures=measures)
+    except DataProfiler.ProfileLimitExceeded as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Dataset file not found") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Could not generate chart recommendations: {exc}") from exc
+
+
+@router.post("/{dataset_id}/data")
+async def get_visualization_data(
+    dataset_id: str,
+    request: VisualizationRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    dataset = DatasetManager.verify_dataset_access(db, dataset_id, current_user)
+    try:
+        frame = VisualizationService.load_view(dataset, request.dataset_view)
+        config = request.model_dump(exclude={"dataset_view", "version"})
+        import json
+        measures = json.loads(dataset.measures) if dataset.measures else []
+        result = VisualizationService.build(frame, config, measures=measures)
+        result["metadata"]["dataset_view"] = request.dataset_view
+        result["metadata"]["configuration_version"] = request.version
+        return result
+    except VisualizationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DataProfiler.ProfileLimitExceeded as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Dataset file not found") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Could not generate chart data: {exc}") from exc
 
 @router.post("/{dataset_id}/bar", response_model=ChartResponse)
 async def get_bar_chart(

@@ -1,5 +1,7 @@
 import pandas as pd
 from typing import List, Dict, Any
+from services.transformation_service import TransformationService
+from services.transformation_service import TransformationError
 
 class ModelingService:
     @staticmethod
@@ -17,19 +19,12 @@ class ModelingService:
                 continue
 
             try:
-                # Proactively backtick known columns in the expression for robust evaluation
-                safe_expr = formula
-                sorted_cols = sorted(df.columns.tolist(), key=len, reverse=True)
-                for col in sorted_cols:
-                    if col in safe_expr and not f"`{col}`" in safe_expr:
-                        # If name has spaces or special chars, backtick it
-                        if any(c in col for c in " %-+*/()"):
-                             safe_expr = safe_expr.replace(col, f"`{col}`")
-                
-                # df.eval for row-level cross-column arithmetic
-                df[name] = df.eval(safe_expr)
-            except Exception as e:
-                print(f"Error calculating row-level measure {name}: {e}")
+                df = TransformationService.apply_step(
+                    df,
+                    {"type": "derived_column", "params": {"name": name, "formula": formula}},
+                )
+            except (TransformationError, TypeError, ValueError) as exc:
+                raise TransformationError(f"Calculated measure '{name}' failed: {exc}") from exc
                 
         return df
 

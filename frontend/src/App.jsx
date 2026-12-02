@@ -1,17 +1,18 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import './App.css'
 import DatasetUpload from "./components/DatasetUpload";
 import DatasetList from "./components/DatasetList";
-import DatasetProfile from "./components/DatasetProfile";
-import Dashboard from './components/Dashboard';
 import DashboardList from './components/DashboardList';
 
 import Login from './components/Login';
-import DataPreparation from './components/DataPreparation';
-import MeasureBuilder from './components/MeasureBuilder';
 import boclogo from './assets/boclogo.png';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/useAuth';
+
+const DatasetProfile = lazy(() => import("./components/DatasetProfile"));
+const Dashboard = lazy(() => import("./components/Dashboard"));
+const DataPreparation = lazy(() => import("./components/DataPreparation"));
+const MeasureBuilder = lazy(() => import("./components/MeasureBuilder"));
 
 function MainApp() {
   const { user, logout } = useAuth();
@@ -129,6 +130,7 @@ function MainApp() {
               </div>
             ) : (
               <>
+                <Suspense fallback={<div className="card" style={{ padding: "2rem", textAlign: "center" }}>Loading workspace…</div>}>
                 {currentView === "data" && (
                   <div className="fade-in">
                     <DatasetProfile datasetId={datasetId} />
@@ -154,6 +156,7 @@ function MainApp() {
                     <MeasureBuilder datasetId={datasetId} />
                   </div>
                 )}
+                </Suspense>
               </>
             )}
           </div>

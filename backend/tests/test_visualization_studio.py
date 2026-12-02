@@ -1,0 +1,93 @@
+import unittest
+
+import numpy as np
+import pandas as pd
+
+from services.chart_recommender import ChartRecommender
+from services.visualization_service import VisualizationError, VisualizationService
+
+
+class VisualizationStudioTests(unittest.TestCase):
+    def setUp(self):
+        self.frame = pd.DataFrame({
+            "period": pd.to_datetime(["2025-01-01", "2025-01-01", "2025-02-01", "2025-02-01"]),
+            "segment": ["A", "B", "A", "B"],
+            "amount": [10.0, 20.0, 30.0, 40.0],
+            "target": [12.0, 18.0, 28.0, 42.0],
+            "ratio": [0.2, 0.4, 0.6, 0.8],
+            "constant": [1, 1, 1, 1],
+        })
+
+    def test_recommendations_are_deterministic_and_use_live_fields(self):
+        first = ChartRecommender.recommend(self.frame, objective="compare_categories")
+        second = ChartRecommender.recommend(self.frame, objective="compare_categories")
+        self.assertEqual(first, second)
+        self.assertTrue(first["recommendations"])
+        self.assertTrue(all(0 <= item["suitability_score"] <= 100 for item in first["recommendations"]))
+        self.assertTrue(all(item["dimension"] in self.frame.columns for item in first["recommendations"] if item["dimension"]))
+        self.assertFalse(any(item["measure"] == "constant" for item in first["recommendations"]))
+
+    def test_pie_recommendations_are_for_nonnegative_counts_not_sums(self):
+        frame = self.frame.copy()
+        frame["amount"] = [-2, 4, 6, -1]
+        response = ChartRecommender.recommend(frame, objective="understand_proportions")
+        self.assertTrue(all(item["aggregation"] == "count" for item in response["recommendations"]))
+        composition = [item for item in response["recommendations"] if item["chart_type"] in {"pie", "donut"}]
+        self.assertTrue(composition)
+        self.assertTrue(all(any("row-count" in warning or "row counts" in warning.lower() for warning in item["warnings"]) for item in composition))
+
+    def test_grouped_aggregation_filter_sort_and_percentage(self):
+        result = VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "amount", "aggregation": "sum", "sort_order": "asc", "top_n": 10})
+        self.assertEqual(result["data"], [{"category": "A", "value": 40.0}, {"category": "B", "value": 60.0}])
+        percent = VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "amount", "aggregation": "percent_of_total", "sort_order": "asc"})
+        np.testing.assert_allclose([row["value"] for row in percent["data"]], [40, 60])
+        counted = VisualizationService.build(self.frame, {"chart_type": "donut", "x_axis": "segment", "aggregation": "count"})
+        self.assertEqual([row["value"] for row in counted["data"]], [2, 2])
+        filtered = VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "amount", "aggregation": "sum", "filters": [{"column": "segment", "operator": "eq", "value": "A"}]})
+        self.assertEqual(filtered["data"], [{"category": "A", "value": 40.0}])
+
+    def test_chart_calculation_does_not_mutate_source_frame(self):
+        original = self.frame.copy()
+        VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "amount", "aggregation": "avg", "filters": [{"column": "segment", "operator": "eq", "value": "A"}]})
+        pd.testing.assert_frame_equal(self.frame, original)
+
+    def test_chart_validation_rejects_removed_columns_and_negative_pie_values(self):
+        with self.assertRaisesRegex(VisualizationError, "unavailable"):
+            VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "removed", "y_axis": "amount"})
+        frame = self.frame.copy()
+        frame["amount"] = [-1, 2, 3, 4]
+        with self.assertRaisesRegex(VisualizationError, "negative"):
+            VisualizationService.build(frame, {"chart_type": "pie", "x_axis": "segment", "y_axis": "amount", "aggregation": "sum"})
+
+    def test_heatmap_excludes_constant_numeric_fields(self):
+        result = VisualizationService.build(self.frame, {"chart_type": "heatmap"})
+        self.assertNotIn("constant", result["columns"])
+        self.assertGreaterEqual(len(result["columns"]), 2)
+        self.assertEqual(result["metadata"]["correlation_method"], "pearson")
+
+    def test_histogram_and_bounded_scatter_use_actual_values(self):
+        histogram = VisualizationService.build(self.frame, {"chart_type": "histogram", "x_axis": "amount", "bins": 5})
+        self.assertEqual(sum(row["count"] for row in histogram["data"]), 4)
+        scatter = VisualizationService.build(self.frame, {"chart_type": "scatter", "x_axis": "amount", "y_axis": "ratio", "limit": 2})
+        self.assertEqual(len(scatter["data"]), 2)
+        self.assertTrue(scatter["metadata"]["sampled"])
+
+    def test_series_percent_and_targets_are_validated(self):
+        result = VisualizationService.build(self.frame, {"chart_type": "stacked_bar_100", "x_axis": "period", "series": "segment", "y_axis": "amount", "aggregation": "sum"})
+        self.assertTrue(np.isclose(result["data"][0]["A"], 10 / 30 * 100))
+        with self.assertRaisesRegex(VisualizationError, "user-selected"):
+            VisualizationService.build(self.frame, {"chart_type": "target_actual", "x_axis": "segment", "y_axis": "amount"})
+
+    def test_aggregate_calculated_measure_uses_safe_formula_and_grouping(self):
+        measures = [{"name": "Average Amount per Target", "formula": "SUM(amount) / SUM(target)"}]
+        result = VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "Average Amount per Target", "aggregation": "avg"}, measures=measures)
+        self.assertTrue(np.isclose(result["data"][0]["value"], 1.0))
+        recommendations = ChartRecommender.recommend(self.frame.drop(columns=["amount", "target", "ratio", "constant"]), objective="monitor_kpis", measures=measures)
+        self.assertEqual(recommendations["recommendations"][0]["measure"], "Average Amount per Target")
+        malicious = [{"name": "Unsafe", "formula": "__import__('os').system('echo bad')"}]
+        with self.assertRaises(VisualizationError):
+            VisualizationService.build(self.frame, {"chart_type": "kpi", "y_axis": "Unsafe", "aggregation": "avg"}, measures=malicious)
+
+
+if __name__ == "__main__":
+    unittest.main()

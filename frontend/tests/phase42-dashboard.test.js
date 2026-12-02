@@ -39,7 +39,7 @@ test("fullscreen transitions synchronize repeated enter, escape, and exit-button
 
 test("dashboard export readiness rejects incomplete chart results", async () => {
   const makeChart = state => {
-    const component = { dataset: { componentTitle: "Average balance" } };
+    const component = { dataset: { componentTitle: "Average balance" }, getBoundingClientRect: () => ({ width: 640, height: 300 }) };
     const svg = { getBoundingClientRect: () => ({ width: 640, height: 280 }) };
     const renderer = { querySelector: () => svg };
     const chart = {
@@ -50,6 +50,7 @@ test("dashboard export readiness rejects incomplete chart results", async () => 
     component.querySelector = selector => selector === "[data-export-state]" ? chart : null;
     return component;
   };
-  assert.equal(await waitForDashboardCharts({ querySelectorAll: () => [makeChart("ready")] }), 1);
-  await assert.rejects(waitForDashboardCharts({ querySelectorAll: () => [makeChart("error")] }), /Average balance: The data request failed/);
+  const containerFor = state => ({ querySelectorAll: selector => selector === '[data-component-kind="chart"]' ? [makeChart(state)] : [] });
+  assert.equal(await waitForDashboardCharts(containerFor("ready")), 1);
+  await assert.rejects(waitForDashboardCharts(containerFor("error")), /Average balance: The data request failed/);
 });

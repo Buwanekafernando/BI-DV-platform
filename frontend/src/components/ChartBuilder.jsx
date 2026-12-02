@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
     XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer, Legend,
@@ -13,7 +13,7 @@ const COLORS = [
     "#0088FE", "#00C49F", "#FFBB28", "#FF8042", "#8884d8", "#82ca9d", "#ffc658"
 ];
 
-function ChartBuilder({ datasetId, onUpdate, initialConfig, filters: externalFilters, onInteract }) {
+function ChartBuilder({ datasetId, chartId, onUpdate, initialConfig, filters: externalFilters, onInteract }) {
     const [title, setTitle] = useState("");
     const [viewMode, setViewMode] = useState(false);
     const [columns, setColumns] = useState([]);
@@ -23,7 +23,7 @@ function ChartBuilder({ datasetId, onUpdate, initialConfig, filters: externalFil
     const [secondaryYAxis, setSecondaryYAxis] = useState("");
     const [aggregation, setAggregation] = useState("sum");
     const [chartType, setChartType] = useState("bar");
-    const [sortOrder, setSortOrder] = useState("desc");
+    const sortOrder = "desc";
     const [isStacked, setIsStacked] = useState(false);
     const [bins, setBins] = useState(10);
     const [useConditionalFormatting, setUseConditionalFormatting] = useState(false);
@@ -73,31 +73,7 @@ function ChartBuilder({ datasetId, onUpdate, initialConfig, filters: externalFil
         }
     }, [initialConfig, initialized]);
 
-    // Auto-generate chart when configuration, columns, or external filters are ready
-    useEffect(() => {
-        if (initialized && columns.length > 0 && xAxis && yAxis && !loading) {
-            generateChart();
-        }
-    }, [initialized, columns, xAxis, yAxis, externalFilters]);
-
-    // Sync state back to parent for saving
-    useEffect(() => {
-        if (onUpdate) {
-            onUpdate({
-                title: title,
-                chart_type: chartType,
-                x_axis: xAxis,
-                y_axis: yAxis,
-                sub_group: subGroup,
-                secondary_y_axis: secondaryYAxis,
-                aggregation: aggregation,
-                is_stacked: isStacked,
-                bins: bins
-            });
-        }
-    }, [title, chartType, xAxis, yAxis, subGroup, secondaryYAxis, aggregation, isStacked, bins]);
-
-    const generateChart = async () => {
+    const generateChart = useCallback(async () => {
         if (!xAxis || !yAxis) {
             // Only show error if we are engaged in editing, not initial load
             if (!viewMode) setError("Please select both X and Y axes");
@@ -147,7 +123,31 @@ function ChartBuilder({ datasetId, onUpdate, initialConfig, filters: externalFil
         } finally {
             setLoading(false);
         }
-    };
+    }, [aggregation, bins, chartType, columns, datasetId, externalFilters, measures, secondaryYAxis, sortOrder, subGroup, viewMode, xAxis, yAxis]);
+
+    // Auto-generate chart when configuration, columns, or external filters are ready.
+    useEffect(() => {
+        if (initialized && columns.length > 0 && xAxis && yAxis) {
+            generateChart();
+        }
+    }, [initialized, columns, xAxis, yAxis, generateChart]);
+
+    // Sync state back to parent for saving.
+    useEffect(() => {
+        if (onUpdate) {
+            onUpdate({
+                title,
+                chart_type: chartType,
+                x_axis: xAxis,
+                y_axis: yAxis,
+                sub_group: subGroup,
+                secondary_y_axis: secondaryYAxis,
+                aggregation,
+                is_stacked: isStacked,
+                bins,
+            }, chartId);
+        }
+    }, [title, chartType, xAxis, yAxis, subGroup, secondaryYAxis, aggregation, isStacked, bins, onUpdate, chartId]);
 
     const handleDone = () => {
         if (!title.trim()) {

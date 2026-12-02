@@ -1,35 +1,21 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState } from "react";
 import api from "../services/api";
 import ChartBuilder from "./ChartBuilder";
 import FilterPanel from "./FilterPanel";
 import html2canvas from "html2canvas";
-import ExportButtons from "./ExportButtons";
 
 function Dashboard({ datasetId, initialData }) {
-    const [charts, setCharts] = useState([]);
-    const [filters, setFilters] = useState({});
-    const [dashboardName, setDashboardName] = useState("Sales Overview");
-    const [dashboardId, setDashboardId] = useState(null);
-
-    // Load initial data if provided
-    useEffect(() => {
-        if (initialData) {
-            if (initialData.charts) setCharts(initialData.charts.map((c, index) => ({ ...c, id: c.id || Date.now() + index })));
-            if (initialData.filters) setFilters(initialData.filters);
-            if (initialData.name) setDashboardName(initialData.name);
-            if (initialData.id) setDashboardId(initialData.id);
-        } else {
-            // Reset for new dashboard
-            setCharts([]);
-            setFilters({});
-            setDashboardName("Sales Overview");
-            setDashboardId(null);
-        }
-    }, [initialData]);
+    const [charts, setCharts] = useState(() => (initialData?.charts || []).map((chart, index) => ({
+        ...chart,
+        id: chart.id ?? `restored-${index}`,
+    })));
+    const [filters, setFilters] = useState(() => initialData?.filters || {});
+    const dashboardName = initialData?.name || "Sales Overview";
+    const [dashboardId, setDashboardId] = useState(() => initialData?.id || null);
 
     const addChart = () => {
         setCharts([...charts, {
-            id: Date.now(),
+            id: crypto.randomUUID(),
             chart_type: "bar",
             x_axis: "",
             y_axis: "",
@@ -38,9 +24,9 @@ function Dashboard({ datasetId, initialData }) {
         }]);
     };
 
-    const updateChart = (id, config) => {
-        setCharts(prev => prev.map(c => c.id === id ? { ...c, ...config } : c));
-    };
+    const updateChart = useCallback((config, id) => {
+        setCharts(prev => prev.map(chart => chart.id === id ? { ...chart, ...config } : chart));
+    }, []);
 
     const handleChartInteract = (column, value) => {
         // Cross-filtering / Drill-down logic
@@ -187,9 +173,10 @@ function Dashboard({ datasetId, initialData }) {
                         </div>
                         <ChartBuilder
                             datasetId={datasetId}
+                            chartId={chart.id}
                             filters={filters}
                             initialConfig={chart}
-                            onUpdate={(config) => updateChart(chart.id, config)}
+                            onUpdate={updateChart}
                             onInteract={handleChartInteract}
                         />
                     </div>

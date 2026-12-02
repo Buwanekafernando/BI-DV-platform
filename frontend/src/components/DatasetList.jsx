@@ -5,68 +5,63 @@ function DatasetList({ onSelect }) {
     const [datasets, setDatasets] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    const handleDelete = async (id, e) => {
-        e.stopPropagation(); // Prevent onSelect from firing
-        if (window.confirm("Are you sure you want to delete this dataset?")) {
-            try {
-                await api.delete(`/datasets/${id}`);
-                setDatasets(prev => prev.filter(d => d.id !== id));
-            } catch (err) {
-                console.error("Failed to delete dataset", err);
-                alert("Failed to delete dataset. Please try again.");
-            }
+    const handleDelete = async (id) => {
+        if (!window.confirm("Are you sure you want to delete this dataset?")) return;
+
+        try {
+            await api.delete(`/datasets/${id}`);
+            setDatasets((current) => current.filter((dataset) => dataset.id !== id));
+        } catch (error) {
+            console.error("Failed to delete dataset", error);
+            window.alert("Failed to delete dataset. Please try again.");
         }
     };
 
     useEffect(() => {
         api.get("/datasets/")
-            .then(res => setDatasets(res.data))
-            .catch(err => console.error("Failed to fetch datasets", err))
+            .then((response) => setDatasets(response.data))
+            .catch((error) => console.error("Failed to fetch datasets", error))
             .finally(() => setLoading(false));
     }, []);
 
-    if (loading) return <div>Loading...</div>;
+    if (loading) return <div role="status">Loading datasets...</div>;
 
     return (
         <div className="dataset-list">
             {datasets.length > 0 ? (
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-                    {datasets.map(d => (
-                        <li key={d.id} style={{ marginBottom: '8px' }}>
-                            <button
-                                onClick={() => onSelect(d.id)}
-                                className="btn btn-secondary"
-                                style={{ width: '100%', justifyContent: 'space-between', textAlign: 'left', display: 'flex', alignItems: 'center' }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center' }}>
-                                    <span style={{ marginRight: '8px', fontSize: '1.2rem' }}>📄</span>
-                                    <div>
-                                        <div style={{ fontWeight: '600' }}>{d.name}</div>
-                                        <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Uploaded on {new Date(d.created_at || Date.now()).toLocaleDateString()}</div>
-                                    </div>
+                <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+                    {datasets.map((dataset) => {
+                        const uploadedAt = dataset.uploaded_at || dataset.created_at;
+                        return (
+                            <li key={dataset.id} style={{ marginBottom: "8px" }}>
+                                <div style={{ display: "flex", alignItems: "stretch", gap: "8px" }}>
+                                    <button
+                                        onClick={() => onSelect(dataset.id)}
+                                        className="btn btn-secondary"
+                                        style={{ flex: 1, justifyContent: "flex-start", textAlign: "left", display: "flex", alignItems: "center" }}
+                                    >
+                                        <span aria-hidden="true" style={{ marginRight: "8px", fontSize: "1.2rem" }}>▤</span>
+                                        <span>
+                                            <span style={{ display: "block", fontWeight: 600 }}>{dataset.name}</span>
+                                            <span style={{ display: "block", fontSize: "0.8rem", color: "var(--color-text-muted)" }}>
+                                                {uploadedAt ? `Uploaded on ${new Date(uploadedAt).toLocaleDateString()}` : "Upload date unavailable"}
+                                            </span>
+                                        </span>
+                                    </button>
+                                    <button
+                                        onClick={() => handleDelete(dataset.id)}
+                                        className="btn btn-secondary"
+                                        title={`Delete ${dataset.name}`}
+                                    >
+                                        Delete
+                                    </button>
                                 </div>
-                                <button
-                                    onClick={(e) => handleDelete(d.id, e)}
-                                    style={{
-                                        backgroundColor: '#ff4d4f',
-                                        color: 'white',
-                                        border: 'none',
-                                        borderRadius: '4px',
-                                        padding: '5px 12px',
-                                        fontSize: '0.85rem',
-                                        fontWeight: '600',
-                                        cursor: 'pointer'
-                                    }}
-                                    title="Delete Dataset"
-                                >
-                                    Delete
-                                </button>
-                            </button>
-                        </li>
-                    ))}
+                            </li>
+                        );
+                    })}
                 </ul>
             ) : (
-                <p style={{ color: 'var(--color-text-muted)', fontStyle: 'italic' }}>No uploaded datasets found.</p>
+                <p style={{ color: "var(--color-text-muted)", fontStyle: "italic" }}>No uploaded datasets found.</p>
             )}
         </div>
     );

@@ -3,7 +3,6 @@ import './App.css'
 import DatasetUpload from "./components/DatasetUpload";
 import DatasetList from "./components/DatasetList";
 import DatasetProfile from "./components/DatasetProfile";
-import ChartBuilder from "./components/ChartBuilder";
 import Dashboard from './components/Dashboard';
 import DashboardList from './components/DashboardList';
 
@@ -11,7 +10,8 @@ import Login from './components/Login';
 import DataPreparation from './components/DataPreparation';
 import MeasureBuilder from './components/MeasureBuilder';
 import boclogo from './assets/boclogo.png';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
+import { useAuth } from './context/useAuth';
 
 function MainApp() {
   const { user, logout } = useAuth();
@@ -20,6 +20,7 @@ function MainApp() {
   const [selectedDashboard, setSelectedDashboard] = useState(null);
 
   const handleUploadSuccess = (id) => {
+    setSelectedDashboard(null);
     setDatasetId(id);
     setCurrentView("data");
   };
@@ -130,16 +131,13 @@ function MainApp() {
               <>
                 {currentView === "data" && (
                   <div className="fade-in">
-                    <h2 className="section-title">Data Profile</h2>
-                    <div className="card">
-                      <DatasetProfile datasetId={datasetId} />
-                    </div>
+                    <DatasetProfile datasetId={datasetId} />
                   </div>
                 )}
 
                 {currentView === "dashboard" && (
                   <div className="fade-in">
-                    <Dashboard datasetId={datasetId} initialData={selectedDashboard} />
+                    <Dashboard key={`${datasetId}-${selectedDashboard?.id || "new"}`} datasetId={datasetId} initialData={selectedDashboard} />
                   </div>
                 )}
 

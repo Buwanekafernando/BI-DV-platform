@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import api from "../services/api";
 import TransformPanel from "./TransformPanel";
 
@@ -10,12 +10,8 @@ function DataPreparation({ datasetId }) {
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
 
-    useEffect(() => {
+    const loadDatasetInfo = useCallback(async () => {
         if (!datasetId) return;
-        loadDatasetInfo();
-    }, [datasetId]);
-
-    const loadDatasetInfo = async () => {
         try {
             const res = await api.get(`/datasets/${datasetId}/profile`);
             setColumns(res.data.columns);
@@ -27,10 +23,15 @@ function DataPreparation({ datasetId }) {
             if (dsRes.data.transformations) {
                 setSteps(JSON.parse(dsRes.data.transformations));
             }
-        } catch (err) {
-            console.error("Failed to load dataset info", err);
+        } catch (error) {
+            console.error("Failed to load dataset info", error);
+            setError(error.response?.data?.detail || "Failed to load dataset details.");
         }
-    };
+    }, [datasetId]);
+
+    useEffect(() => {
+        loadDatasetInfo();
+    }, [loadDatasetInfo]);
 
     const fetchPreview = async (currentSteps) => {
         setLoading(true);
@@ -43,8 +44,8 @@ function DataPreparation({ datasetId }) {
                 // Map strings to {name: s} for consistency with profile
                 setColumns(res.data.columns.map(c => typeof c === 'string' ? { name: c } : c));
             }
-        } catch (err) {
-            setError("Failed to preview transformations. Check your steps and formulas.");
+        } catch (error) {
+            setError(error.response?.data?.detail || "Failed to preview transformations. Check your steps and formulas.");
         } finally {
             setLoading(false);
         }
@@ -69,8 +70,8 @@ function DataPreparation({ datasetId }) {
         try {
             await api.put(`/data-prep/${datasetId}/save`, { transformations: steps });
             setSuccess("Transformations saved successfully!");
-        } catch (err) {
-            setError("Failed to save transformations.");
+        } catch (error) {
+            setError(error.response?.data?.detail || "Failed to save transformations.");
         } finally {
             setLoading(false);
         }

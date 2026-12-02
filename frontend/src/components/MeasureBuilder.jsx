@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import api from "../services/api";
 
 function MeasureBuilder({ datasetId }) {
@@ -13,12 +13,8 @@ function MeasureBuilder({ datasetId }) {
     const [success, setSuccess] = useState("");
     const [columns, setColumns] = useState([]);
 
-    useEffect(() => {
+    const loadData = useCallback(async () => {
         if (!datasetId) return;
-        loadData();
-    }, [datasetId]);
-
-    const loadData = async () => {
         setInfoLoading(true);
         setError("");
         try {
@@ -28,13 +24,17 @@ function MeasureBuilder({ datasetId }) {
             }
             const profRes = await api.get(`/datasets/${datasetId}/profile`);
             setColumns(profRes.data.columns || []);
-        } catch (err) {
-            console.error("Failed to load info", err);
-            setError("Failed to load dataset details. The file might be missing or corrupted.");
+        } catch (error) {
+            console.error("Failed to load info", error);
+            setError(error.response?.data?.detail || "Failed to load dataset details. The file might be missing or corrupted.");
         } finally {
             setInfoLoading(false);
         }
-    };
+    }, [datasetId]);
+
+    useEffect(() => {
+        loadData();
+    }, [loadData]);
 
     const fetchPreview = async (currentMeasures) => {
         setLoading(true);
@@ -83,7 +83,7 @@ function MeasureBuilder({ datasetId }) {
             await api.put(`/data-modeling/${datasetId}/save`, { measures: measures });
             setSuccess("Measures saved successfully!");
         } catch (err) {
-            setError("Failed to save measures.");
+            setError(err.response?.data?.detail || "Failed to save measures.");
         } finally {
             setLoading(false);
         }

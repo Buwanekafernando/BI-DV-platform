@@ -1,33 +1,33 @@
-import { createContext, useState, useEffect, useContext } from "react";
+import { useState, useEffect } from "react";
 import api from "../services/api";
-
-const AuthContext = createContext(null);
+import { AuthContext } from "./authContextValue";
 
 export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
 
     useEffect(() => {
-        // Check for existing token on load
-        const token = localStorage.getItem("token");
-        if (token) {
-            // Ideally verify token with backend here
-            api.get("/auth/me")
-                .then(res => setUser(res.data))
-                .catch(() => {
+        if (!localStorage.getItem("token")) return undefined;
+
+        let active = true;
+        api.get("/auth/me")
+            .then((response) => {
+                if (active) setUser(response.data);
+            })
+            .catch(() => {
+                if (active) {
                     localStorage.removeItem("token");
                     setUser(null);
-                })
-                .finally(() => setLoading(false));
-        } else {
-            setLoading(false);
-        }
+                }
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => { active = false; };
     }, []);
 
     const login = async (email, password) => {
-        const formData = new FormData(); // FastAPI OAuth2PasswordRequestForm expects params or form data usually, but our backend uses Pydantic schema
-        // Check backend: routers/auth.py uses UserLogin schema (JSON body)
-
         const response = await api.post("/auth/login", { email, password });
         const { access_token } = response.data;
 
@@ -55,5 +55,3 @@ export const AuthProvider = ({ children }) => {
         </AuthContext.Provider>
     );
 };
-
-export const useAuth = () => useContext(AuthContext);

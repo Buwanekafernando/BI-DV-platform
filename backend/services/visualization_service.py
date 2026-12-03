@@ -32,6 +32,34 @@ class VisualizationService:
     }
     AGGREGATIONS = {"sum", "avg", "median", "min", "max", "count", "distinct_count", "std", "percent_of_total", "none"}
     POINT_LIMIT = 2000
+    CHART_CAPABILITIES = {
+        "bar": {"roles": ["dimension", "measure"], "aggregation": True},
+        "horizontal_bar": {"roles": ["dimension", "measure"], "aggregation": True},
+        "grouped_bar": {"roles": ["dimension", "measure", "series_optional"], "aggregation": True},
+        "stacked_bar": {"roles": ["dimension", "measure", "series_optional"], "aggregation": True},
+        "stacked_bar_100": {"roles": ["dimension", "measure", "series_required"], "aggregation": True},
+        "line": {"roles": ["ordered_dimension", "measure"], "aggregation": True},
+        "area": {"roles": ["ordered_dimension", "measure"], "aggregation": True},
+        "stacked_area": {"roles": ["ordered_dimension", "measure", "series_optional"], "aggregation": True},
+        "combo": {"roles": ["dimension", "measure", "secondary_measure"], "aggregation": True},
+        "dual_axis": {"roles": ["dimension", "measure", "secondary_measure"], "aggregation": True},
+        "pie": {"roles": ["dimension", "measure_optional_for_count"], "aggregation": True},
+        "donut": {"roles": ["dimension", "measure_optional_for_count"], "aggregation": True},
+        "treemap": {"roles": ["dimension", "measure_optional_for_count"], "aggregation": True},
+        "histogram": {"roles": ["numeric_field", "bins"], "aggregation": False},
+        "box_plot": {"roles": ["measure", "dimension_optional"], "aggregation": False},
+        "scatter": {"roles": ["x_numeric", "y_numeric", "series_optional"], "aggregation": False},
+        "bubble": {"roles": ["x_numeric", "y_numeric", "size_numeric", "series_optional"], "aggregation": False},
+        "heatmap": {"roles": ["numeric_columns"], "aggregation": False},
+        "kpi": {"roles": ["measure_optional_for_row_count"], "aggregation": True},
+        "gauge": {"roles": ["measure", "positive_target"], "aggregation": True},
+        "funnel": {"roles": ["ordered_dimension", "measure"], "aggregation": True},
+        "waterfall": {"roles": ["ordered_dimension", "additive_measure"], "aggregation": True},
+        "table": {"roles": ["selected_columns"], "aggregation": False},
+        "summary_table": {"roles": ["dimension", "measure"], "aggregation": True},
+        "pivot_table": {"roles": ["row_dimension", "column_dimension", "measure"], "aggregation": True},
+        "target_actual": {"roles": ["dimension", "actual_measure", "target_field"], "aggregation": True},
+    }
 
     @classmethod
     def load_view(cls, dataset, view: str = "transformed") -> pd.DataFrame:
@@ -103,6 +131,7 @@ class VisualizationService:
         for column in (x, y, series, secondary, size_field, config.get("target_field")):
             if column and column not in df.columns and not (column == y and is_aggregate_measure):
                 raise VisualizationError(f"Column '{column}' is unavailable in the selected dataset view. Update the chart configuration.")
+        cls._validate_capability(chart_type, config, df, is_aggregate_measure)
 
         if chart_type == "heatmap":
             numeric = [column for column in (config.get("numeric_columns") or []) if column in df.columns and pd.api.types.is_numeric_dtype(df[column])]
@@ -260,6 +289,8 @@ class VisualizationService:
         value_columns = [column for column in grouped.columns if column != "category"]
         if chart_type in {"pie", "donut", "treemap"}:
             if series: raise VisualizationError("Composition charts accept one measure and one category; remove the series field")
+            if chart_type in {"pie", "donut"} and aggregation not in {"count", "distinct_count", "sum", "percent_of_total"}:
+                raise VisualizationError("Pie and donut charts need non-negative part-to-whole values. Average, median, minimum, maximum and standard deviation are not meaningful slice sizes; use a bar chart instead.")
             if y is not None and pd.to_numeric(df[y], errors="coerce").lt(0).any():
                 raise VisualizationError(f"{chart_type} cannot represent negative observations accurately")
             values = pd.to_numeric(grouped["value"], errors="coerce")
@@ -328,8 +359,52 @@ class VisualizationService:
         if chart_type in {"bar", "horizontal_bar", "grouped_bar", "stacked_bar", "stacked_bar_100", "line", "area", "stacked_area", "combo", "dual_axis", "pie", "donut", "funnel", "waterfall", "target_actual", "treemap", "pivot_table", "summary_table"}:
             columns = [str(column) for column in grouped.columns]
             return {"chart_type": chart_type, "columns": columns, "data": _safe_records(grouped), "warnings": warnings, "metadata": {"dimension": x, "measure": y, "series": series, "aggregation": aggregation, "rows_analyzed": len(df), "rows_returned": len(grouped), "date_granularity": config.get("date_granularity"), "sort_order": sort_order}}
-
         raise VisualizationError(f"Chart type '{chart_type}' does not have an implemented data path")
+
+    @classmethod
+    def _validate_capability(cls, chart_type: str, config: dict[str, Any], frame: pd.DataFrame, aggregate_measure: bool) -> None:
+        roles = cls.CHART_CAPABILITIES.get(chart_type, {}).get("roles", [])
+        x, y = config.get("x_axis"), config.get("y_axis")
+        series = config.get("series") or config.get("sub_group")
+        secondary = config.get("secondary_y_axis")
+        required = {
+            "dimension": x,
+            "ordered_dimension": x,
+            "measure": y,
+            "additive_measure": y,
+            "actual_measure": y,
+            "x_numeric": x,
+            "y_numeric": y,
+            "series_required": series,
+            "secondary_measure": secondary,
+            "size_numeric": config.get("size_field"),
+            "target_field": config.get("target_field"),
+            "row_dimension": config.get("row_field") or x,
+            "column_dimension": config.get("column_field") or series,
+        }
+        for role, value in required.items():
+            if role in roles and not value:
+                if role == "target_field":
+                    raise VisualizationError("Target-versus-actual requires a user-selected target field.")
+                label = role.replace("_", " ").removesuffix(" field")
+                raise VisualizationError(f"{chart_type.replace('_', ' ').title()} requires a {label} field.")
+        numeric_roles = {"x_numeric": x, "y_numeric": y, "size_numeric": config.get("size_field")}
+        for role, column in numeric_roles.items():
+            if role in roles and column in frame.columns:
+                values = pd.to_numeric(frame[column], errors="coerce")
+                if values.notna().sum() == 0:
+                    raise VisualizationError(f"Field '{column}' must contain numeric observations for this chart role.")
+        if "measure" in roles or "additive_measure" in roles or "actual_measure" in roles:
+            if y in frame.columns and not aggregate_measure and config.get("aggregation", "sum") not in {"count", "distinct_count"}:
+                values = pd.to_numeric(frame[y], errors="coerce")
+                if frame[y].notna().any() and values.notna().sum() == 0:
+                    raise VisualizationError(f"Field '{y}' must contain numeric observations for this chart measure.")
+        if "positive_target" in roles:
+            try:
+                if float(config.get("target_value")) <= 0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise VisualizationError("Gauge requires a positive user-defined target value.")
 
     @classmethod
     def _aggregate(cls, values, aggregation: str):

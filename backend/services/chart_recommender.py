@@ -13,13 +13,15 @@ class ChartRecommender:
     OBJECTIVES = {
         "compare_categories", "analyze_trends", "understand_proportions", "analyze_distributions",
         "identify_relationships", "monitor_kpis", "analyze_composition", "financial_contributions",
-        "analyze_process_stages", "explore_data",
+        "analyze_process_stages", "explore_data", "rank_categories", "analyze_hierarchy",
+        "analyze_target_vs_actual",
     }
     SCORE_WEIGHTS = {"type_compatibility": 30, "objective_compatibility": 25, "readability": 20, "missing_impact": 10, "observations": 10, "backend_support": 5}
 
     @classmethod
     def recommend(cls, frame: pd.DataFrame, *, objective: str | None = None, objectives: list[str] | None = None,
-                  measures: list[dict] | None = None, profile: dict[str, Any] | None = None) -> dict[str, Any]:
+                  selected_columns: list[str] | None = None, measures: list[dict] | None = None,
+                  profile: dict[str, Any] | None = None, dataset_view: str = "transformed") -> dict[str, Any]:
         if objective and objective not in cls.OBJECTIVES:
             raise ValueError(f"Objective must be one of: {', '.join(sorted(cls.OBJECTIVES))}")
         if objective and objectives is not None:
@@ -32,13 +34,34 @@ class ChartRecommender:
         columns = {item["name"]: item for item in profile["columns"]}
         dimensions = [name for name, item in columns.items() if item["semantic_type"] in {"categorical", "boolean", "datetime", "text"} and not item["is_constant"] and not item["is_potential_identifier"]]
         numeric = [name for name, item in columns.items() if item["semantic_type"] in {"integer", "decimal", "numeric_string"} and not item["is_constant"] and not item["is_potential_identifier"]]
-        aggregate_measures = [measure["name"] for measure in measures or [] if measure.get("name") and measure.get("formula") and measure["name"] not in frame.columns and any(token in measure["formula"].upper() for token in ("SUM(", "AVG(", "MEAN(", "COUNT(", "MIN(", "MAX(", "MEDIAN(", "STD("))]
-        chart_measures = numeric + aggregate_measures
         dates = [name for name in profile["date_columns"] if name in columns]
+        aggregate_measures = [measure["name"] for measure in measures or [] if measure.get("name") and measure.get("formula") and measure["name"] not in frame.columns and any(token in measure["formula"].upper() for token in ("SUM(", "AVG(", "MEAN(", "COUNT(", "MIN(", "MAX(", "MEDIAN(", "STD("))]
+        available = set(frame.columns) | set(aggregate_measures)
+        if selected_columns:
+            invalid = sorted(set(selected_columns) - available)
+            if invalid:
+                raise ValueError(f"Selected recommendation fields are unavailable: {', '.join(invalid)}")
+            selected = set(selected_columns)
+            dimensions = [name for name in dimensions if name in selected]
+            numeric = [name for name in numeric if name in selected]
+            dates = [name for name in dates if name in selected]
+            aggregate_measures = [name for name in aggregate_measures if name in selected]
+        chart_measures = numeric + aggregate_measures
         rows = len(frame)
         recommendations = []
 
         def add(chart_type, purpose, dimension=None, measure=None, aggregation="count", series=None, *, type_score=100, objective_score=100, readability=100, warnings=None, evidence=None, extra=None):
+            if dimension in columns:
+                cardinality = columns[dimension]["unique_count"]
+                # Readability is tied to observed category counts rather than a
+                # generic score, which separates otherwise identical candidates.
+                cardinality_readability = 100 if cardinality <= 6 else 90 if cardinality <= 12 else 78 if cardinality <= 20 else 62 if cardinality <= 50 else 45
+                readability = min(readability, cardinality_readability)
+            if chart_type in {"pie", "donut"} and dimension in columns and measure in columns:
+                # These charts show part-to-whole composition; averages and
+                # extrema are not interpretable as portions of one whole.
+                if aggregation not in {"count", "distinct_count", "sum", "percent_of_total"}:
+                    return
             base = {
                 "type_compatibility": type_score,
                 "objective_compatibility": objective_score,
@@ -55,7 +78,7 @@ class ChartRecommender:
                 base["missing_impact"] = min(base["missing_impact"], max(0, round(100 - min(100, missing))))
             weighted = sum(base[key] * weight for key, weight in cls.SCORE_WEIGHTS.items()) / sum(cls.SCORE_WEIGHTS.values())
             score = max(0, min(100, round(weighted)))
-            config = {"version": 1, "chart_type": chart_type, "dataset_view": "transformed", "objective": purpose, "x_axis": dimension, "y_axis": measure, "aggregation": aggregation, "series": series, "title_mode": "auto", "top_n": 12, "sort_order": "desc"}
+            config = {"version": 1, "chart_type": chart_type, "dataset_view": dataset_view, "objective": purpose, "x_axis": dimension, "y_axis": measure, "aggregation": aggregation, "series": series, "title_mode": "auto", "top_n": 12, "sort_order": "desc"}
             if extra: config.update(extra)
             title = cls._suggested_title(chart_type, dimension, measure, aggregation, columns)
             recommendations.append({
@@ -86,6 +109,22 @@ class ChartRecommender:
                             warnings=note)
             for dimension in dimensions[:6]:
                 add("bar", "compare_categories", dimension, None, "count", readability=100 if columns[dimension]["unique_count"] <= 20 else 65)
+
+        if "rank_categories" in requested:
+            for dimension in dimensions[:8]:
+                for measure in chart_measures[:6]:
+                    add("bar", "rank_categories", dimension, measure, "avg",
+                        readability=100 if columns[dimension]["unique_count"] <= 6 else 88,
+                        warnings=["Ranking uses a conservative average; confirm additive meaning before switching to sum."],
+                        extra={"sort_order": "desc", "top_n": 10})
+                add("bar", "rank_categories", dimension, None, "count", readability=100 if columns[dimension]["unique_count"] <= 6 else 88,
+                    warnings=["Ranks observed category row counts; this is not a business performance score."], extra={"sort_order": "desc", "top_n": 10})
+
+        if "analyze_hierarchy" in requested:
+            for dimension in dimensions[:6]:
+                if columns[dimension]["unique_count"] <= 30:
+                    add("treemap", "analyze_hierarchy", dimension, None, "count", readability=85,
+                        warnings=["Shows relative row counts; no parent-child hierarchy was inferred from column names."])
 
         if "analyze_trends" in requested:
             for dimension in dates + [name for name in numeric if name not in dates][:4]:
@@ -143,6 +182,14 @@ class ChartRecommender:
                         add("funnel", "analyze_process_stages", dimension, measure, "sum", readability=85,
                             warnings=["Supply or confirm an explicit stage order; source row order is not treated as process order."])
 
+        if "analyze_target_vs_actual" in requested and selected_columns:
+            selected_numeric = [name for name in chart_measures if name in selected_columns]
+            if dimensions and len(selected_numeric) >= 2:
+                dimension, actual, target = dimensions[0], selected_numeric[0], selected_numeric[1]
+                add("target_actual", "analyze_target_vs_actual", dimension, actual, "avg", readability=80,
+                    warnings=[f"Field mapping is tentative: {actual} is proposed as actual and {target} as target. Confirm their business meanings before applying; no target semantics are inferred."],
+                    extra={"target_field": target, "secondary_aggregation": "avg", "requires_user_confirmation": True})
+
         if "explore_data" in requested:
             add("table", "explore_data", None, None, "none", readability=100,
                 warnings=["Tabular preview is bounded to prevent unbounded responses."])
@@ -156,13 +203,64 @@ class ChartRecommender:
             key = (item["chart_type"], item["objective"], item["dimension"], item["measure"], item["series"])
             if key not in deduplicated or item["suitability_score"] > deduplicated[key]["suitability_score"]:
                 deduplicated[key] = item
-        results = sorted(deduplicated.values(), key=lambda item: (-item["suitability_score"], item["chart_type"], item["dimension"] or "", item["measure"] or ""))[:100]
+        # Keep only the strongest suggestion for an identical analytical question,
+        # then rank diverse questions together. Similar chart families remain
+        # eligible when they add a distinct purpose or field combination.
+        ranked = sorted(deduplicated.values(), key=lambda item: (
+            -item["suitability_score"], item["objective"], item["dimension"] or "",
+            item["measure"] or "", item["chart_type"], item["series"] or "",
+        ))
+        results = []
+        question_counts: dict[tuple, int] = {}
+        for item in ranked:
+            question = (item["objective"], item["dimension"], item["measure"])
+            # A single data question should not fill the recommendation list with
+            # near-identical encodings. Permit two when one is grouped.
+            limit = 2 if item.get("series") else 1
+            if question_counts.get(question, 0) >= limit:
+                continue
+            question_counts[question] = question_counts.get(question, 0) + 1
+            item["compatibility"] = {"supported": True, "fields": [field for field in (item["dimension"], item["measure"], item["series"]) if field]}
+            item["analytical_suitability"] = {"score": item["suitability_score"], "interpretation": "Heuristic ranking; not a probability."}
+            item["business_interpretation_limitations"] = item["warnings"]
+            item["alternatives"] = cls._alternatives(item)
+            results.append(item)
+            if len(results) >= 100:
+                break
+        results = cls._interleave_objectives(results)
         return {
             "rows_analyzed": rows, "columns_analyzed": len(frame.columns), "dataset_profile": {"numeric_columns": profile["numeric_columns"], "categorical_columns": profile["categorical_columns"], "date_columns": profile["date_columns"], "constant_columns": profile["constant_columns"], "potential_identifier_columns": profile["potential_identifier_columns"]},
-            "objective": objective, "recommendations": results, "score_weights": cls.SCORE_WEIGHTS,
+            "objective": objective, "objectives": sorted(requested), "selected_columns": selected_columns or [],
+            "recommendations": results, "score_weights": cls.SCORE_WEIGHTS,
             "score_formula": "Score = round(sum(component_score * component_weight) / sum(component_weights)); type compatibility 30%, objective compatibility 25%, readability/cardinality 20%, missing impact 10%, observations 10%, backend data-path support 5%. Scores are heuristic rankings, not calibrated probabilities.",
             "note": "Recommendations use current dataset statistics and available chart data paths. They do not infer business targets or establish business meaning.",
         }
+
+    @staticmethod
+    def _alternatives(item):
+        families = {
+            "bar": ["horizontal_bar", "grouped_bar", "stacked_bar"],
+            "line": ["area", "scatter"], "donut": ["pie", "treemap"],
+            "histogram": ["box_plot"], "scatter": ["bubble"],
+        }
+        return [{"chart_type": chart, "reason": "Alternative encoding for the same selected fields; verify that its visual semantics fit your question."}
+                for chart in families.get(item["chart_type"], [])[:3]]
+
+    @staticmethod
+    def _interleave_objectives(items):
+        """Spread similarly scored results across objectives without changing scores."""
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            grouped.setdefault(item["objective"], []).append(item)
+        for values in grouped.values():
+            values.sort(key=lambda item: (-item["suitability_score"], item["chart_type"], item["id"]))
+        objective_order = sorted(grouped, key=lambda key: (-grouped[key][0]["suitability_score"], key))
+        result = []
+        while any(grouped.values()):
+            for objective in objective_order:
+                if grouped[objective]:
+                    result.append(grouped[objective].pop(0))
+        return result
 
     @staticmethod
     def _suggested_title(chart_type, dimension, measure, aggregation, columns):

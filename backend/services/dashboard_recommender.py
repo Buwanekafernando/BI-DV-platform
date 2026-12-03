@@ -27,6 +27,8 @@ class DashboardRecommender:
         "category_comparison": "compare_categories", "financial_analysis": "financial_contributions",
         "distribution_analysis": "analyze_distributions", "relationship_analysis": "identify_relationships",
         "operational_monitoring": "compare_categories", "data_exploration": "explore_data",
+        "category_ranking": "rank_categories", "hierarchical_analysis": "analyze_hierarchy",
+        "target_vs_actual": "analyze_target_vs_actual",
     }
     AUDIENCES = {"senior_management", "department_managers", "business_analysts", "operational_employees", "custom"}
     DETAILS = {"executive_summary", "balanced", "detailed"}
@@ -52,7 +54,8 @@ class DashboardRecommender:
             )
         }
         chart_objectives = list(dict.fromkeys(cls.OBJECTIVES[item] for item in (objectives or ["performance_monitoring", "category_comparison", "trend_analysis"])))
-        chart_candidates = ChartRecommender.recommend(frame, objectives=chart_objectives, measures=measures, profile=profile)["recommendations"]
+        chart_candidates = ChartRecommender.recommend(frame, objectives=chart_objectives, measures=measures,
+                                                        profile=profile, dataset_view=dataset_view)["recommendations"]
         chart_candidates = [item for item in chart_candidates if item.get("measure") not in high_uniqueness]
         chart_candidates = cls._deduplicate_charts(chart_candidates)
 
@@ -73,7 +76,7 @@ class DashboardRecommender:
 
         count_limit = {"executive_summary": 4, "balanced": 6, "detailed": 9}[detail]
         chart_limit = max(1, count_limit - min(len(kpis), 3))
-        selected_charts = chart_candidates[:chart_limit]
+        selected_charts = cls._interleave_chart_objectives(chart_candidates, chart_limit)
         components = []
         for index, kpi in enumerate(kpis[:3]):
             components.append({
@@ -97,6 +100,8 @@ class DashboardRecommender:
         placements = cls._placements(components, layout)
         warnings = []
         if not frame.shape[0]: warnings.append("The selected dataset view has no rows; chart previews will be empty.")
+        if "target_vs_actual" in (objectives or []):
+            warnings.append("Target-versus-actual charts require user-confirmed actual and target fields. Dashboard-wide recommendations will not infer target semantics.")
         if not kpis: warnings.append("No non-constant numeric fields are available for a metric KPI. Add a KPI after confirming the metric meaning.")
         if any(field["is_potential_identifier"] for field in profile["columns"]):
             warnings.append("Potential identifiers were excluded from additive KPI recommendations.")
@@ -195,6 +200,20 @@ class DashboardRecommender:
             key = (item["chart_type"], item.get("dimension"), item.get("measure"), item.get("series"))
             if key not in seen:
                 seen.add(key); result.append(item)
+        return result
+
+    @staticmethod
+    def _interleave_chart_objectives(items, limit):
+        """Select high-ranked charts across objectives before repeating one."""
+        grouped = {}
+        for item in items:
+            grouped.setdefault(item.get("objective", "explore_data"), []).append(item)
+        objective_order = sorted(grouped, key=lambda key: (-grouped[key][0]["suitability_score"], key))
+        result = []
+        while len(result) < limit and any(grouped.values()):
+            for objective in objective_order:
+                if grouped[objective] and len(result) < limit:
+                    result.append(grouped[objective].pop(0))
         return result
 
     @staticmethod

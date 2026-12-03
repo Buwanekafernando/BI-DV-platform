@@ -27,6 +27,7 @@ class DashboardRecommenderTests(unittest.TestCase):
         serialized = str(first)
         self.assertIn("amount_value", serialized)
         self.assertFalse(any(item.get("configuration", {}).get("y_axis") == "record_key" for item in first["components"]))
+        self.assertTrue(all(item.get("configuration", {}).get("dataset_view") == "original" for item in first["components"] if item.get("component_type") == "chart"))
         self.assertEqual(first["dataset_summary"]["view"], "original")
         self.assertEqual(first["version"], 1)
 

@@ -36,6 +36,51 @@ class VisualizationStudioTests(unittest.TestCase):
         self.assertTrue(composition)
         self.assertTrue(all(any("row-count" in warning or "row counts" in warning.lower() for warning in item["warnings"]) for item in composition))
 
+    def test_recommendations_can_be_limited_to_selected_fields(self):
+        frame = self.frame.copy()
+        frame["amount"] = [10.0, 20.0, 10.0, 20.0]
+        response = ChartRecommender.recommend(frame, objective="compare_categories", selected_columns=["segment", "amount"])
+        self.assertTrue(response["recommendations"])
+        self.assertTrue(all(item["dimension"] in {None, "segment"} for item in response["recommendations"]))
+        self.assertTrue(all(item["measure"] in {None, "amount"} for item in response["recommendations"]))
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            ChartRecommender.recommend(self.frame, selected_columns=["not_a_real_field"])
+
+    def test_recommendation_scores_use_observed_category_cardinality(self):
+        frame = pd.DataFrame({"small_group": ["a", "b"] * 40, "large_group": [f"group-{i % 10}" for i in range(80)], "value": np.tile([2, 5, 3, 9, 4, 6, 8, 1], 10)})
+        response = ChartRecommender.recommend(frame, objective="compare_categories")
+        scores = {item["dimension"]: item["suitability_score"] for item in response["recommendations"] if item["chart_type"] == "bar" and item["measure"] == "value"}
+        self.assertGreater(scores["small_group"], scores["large_group"])
+
+    def test_broad_recommendations_interleave_objectives_and_chart_families(self):
+        count = 240
+        frame = pd.DataFrame({
+            "period": pd.date_range("2025-01-01", periods=count, freq="D"),
+            "segment": [f"segment-{index % 4}" for index in range(count)],
+            "region": [f"region-{index % 3}" for index in range(count)],
+            "measure_a": [float(index % 30 + 1) for index in range(count)],
+            "measure_b": [float((index % 30 + 1) * 2) for index in range(count)],
+        })
+        recommendations = ChartRecommender.recommend(frame)["recommendations"][:18]
+        self.assertGreaterEqual(len({item["objective"] for item in recommendations}), 5)
+        self.assertGreaterEqual(len({item["chart_type"] for item in recommendations}), 4)
+
+    def test_composition_rejects_average_aggregation(self):
+        with self.assertRaisesRegex(VisualizationError, "not meaningful slice sizes"):
+            VisualizationService.build(self.frame, {"chart_type": "pie", "x_axis": "segment", "y_axis": "amount", "aggregation": "avg"})
+
+    def test_capability_manifest_and_explicit_target_actual_mapping(self):
+        self.assertIn("series_required", VisualizationService.CHART_CAPABILITIES["stacked_bar_100"]["roles"])
+        self.assertIn("target_field", VisualizationService.CHART_CAPABILITIES["target_actual"]["roles"])
+        frame = self.frame.copy()
+        frame["amount"] = [10.0, 20.0, 10.0, 20.0]
+        frame["target"] = [12.0, 18.0, 12.0, 18.0]
+        response = ChartRecommender.recommend(frame, objective="analyze_target_vs_actual", selected_columns=["segment", "amount", "target"])
+        recommendation = next(item for item in response["recommendations"] if item["chart_type"] == "target_actual")
+        self.assertEqual(recommendation["configuration"]["target_field"], "target")
+        self.assertTrue(recommendation["configuration"]["requires_user_confirmation"])
+        self.assertTrue(any("tentative" in warning for warning in recommendation["warnings"]))
+
     def test_grouped_aggregation_filter_sort_and_percentage(self):
         result = VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "amount", "aggregation": "sum", "sort_order": "asc", "top_n": 10})
         self.assertEqual(result["data"], [{"category": "A", "value": 40.0}, {"category": "B", "value": 60.0}])

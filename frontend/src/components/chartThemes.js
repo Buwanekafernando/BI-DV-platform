@@ -23,4 +23,6 @@ export const OBJECTIVES = [
   ["identify_relationships", "Identify relationships"], ["monitor_kpis", "Monitor KPIs"],
   ["analyze_composition", "Analyze composition"], ["financial_contributions", "Financial contributions"],
   ["analyze_process_stages", "Analyze process stages"], ["explore_data", "Explore data"],
+  ["rank_categories", "Rank categories"], ["analyze_hierarchy", "Analyze hierarchy"],
+  ["analyze_target_vs_actual", "Compare target and actual"],
 ];

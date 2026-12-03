@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from database import get_db
 from models.db_models import User
@@ -13,10 +13,18 @@ from services.data_profiler import DataProfiler
 router = APIRouter(prefix="/charts", tags=["Charts"])
 
 
+@router.get("/capabilities")
+async def get_chart_capabilities():
+    """Return the field roles and data-path capabilities used by chart editors."""
+    return {"version": 1, "chart_types": VisualizationService.CHART_CAPABILITIES}
+
+
 @router.get("/{dataset_id}/recommendations")
 async def get_chart_recommendations(
     dataset_id: str,
     objective: str | None = None,
+    objectives: list[str] | None = Query(default=None),
+    selected_columns: list[str] | None = Query(default=None),
     view: str = "transformed",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -26,7 +34,8 @@ async def get_chart_recommendations(
         frame = VisualizationService.load_view(dataset, view)
         import json
         measures = json.loads(dataset.measures) if dataset.measures else []
-        return ChartRecommender.recommend(frame, objective=objective, measures=measures)
+        return ChartRecommender.recommend(frame, objective=objective, objectives=objectives,
+                                          selected_columns=selected_columns, measures=measures, dataset_view=view)
     except DataProfiler.ProfileLimitExceeded as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:

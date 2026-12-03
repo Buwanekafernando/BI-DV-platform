@@ -73,6 +73,13 @@ class DashboardRecommenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported industry"):
             self.recommend(industry="banking column")
 
+    def test_dashboard_wizard_and_chart_engine_objective_keys_are_accepted(self):
+        wizard = self.recommend(objectives=["category_comparison", "trend_analysis"])
+        chart_engine = self.recommend(objectives=["compare_categories", "analyze_trends"])
+        self.assertEqual(wizard["preferences"]["objectives"], ["category_comparison", "trend_analysis"])
+        self.assertTrue(wizard["components"])
+        self.assertTrue(chart_engine["components"])
+
 
 if __name__ == "__main__":
     unittest.main()

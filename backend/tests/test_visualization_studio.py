@@ -81,6 +81,50 @@ class VisualizationStudioTests(unittest.TestCase):
         self.assertTrue(recommendation["configuration"]["requires_user_confirmation"])
         self.assertTrue(any("tentative" in warning for warning in recommendation["warnings"]))
 
+    def test_all_26_declared_chart_types_have_live_data_paths(self):
+        frame = pd.DataFrame({
+            "category": ["A", "A", "B", "B", "C", "C"],
+            "series": ["X", "Y", "X", "Y", "X", "Y"],
+            "amount": [10, 12, 20, 25, 30, 35],
+            "amount2": [8, 11, 17, 22, 28, 31],
+            "target": [9, 13, 18, 24, 32, 34],
+        })
+        configs = {
+            "bar": {"x_axis": "category", "y_axis": "amount"},
+            "horizontal_bar": {"x_axis": "category", "y_axis": "amount"},
+            "grouped_bar": {"x_axis": "category", "y_axis": "amount", "series": "series"},
+            "stacked_bar": {"x_axis": "category", "y_axis": "amount", "series": "series"},
+            "stacked_bar_100": {"x_axis": "category", "y_axis": "amount", "series": "series"},
+            "line": {"x_axis": "category", "y_axis": "amount"},
+            "area": {"x_axis": "category", "y_axis": "amount"},
+            "stacked_area": {"x_axis": "category", "y_axis": "amount", "series": "series"},
+            "combo": {"x_axis": "category", "y_axis": "amount", "secondary_y_axis": "amount2"},
+            "dual_axis": {"x_axis": "category", "y_axis": "amount", "secondary_y_axis": "amount2"},
+            "pie": {"x_axis": "category", "y_axis": "amount"},
+            "donut": {"x_axis": "category", "y_axis": "amount"},
+            "treemap": {"x_axis": "category", "y_axis": "amount"},
+            "histogram": {"x_axis": "amount", "bins": 5},
+            "box_plot": {"x_axis": "category", "y_axis": "amount"},
+            "scatter": {"x_axis": "amount", "y_axis": "amount2"},
+            "bubble": {"x_axis": "amount", "y_axis": "amount2", "size_field": "target"},
+            "heatmap": {"numeric_columns": ["amount", "amount2", "target"]},
+            "kpi": {"kpi_metric": "row_count", "aggregation": "count"},
+            "gauge": {"y_axis": "amount", "target_value": 200},
+            "waterfall": {"x_axis": "category", "y_axis": "amount"},
+            "funnel": {"x_axis": "category", "y_axis": "amount"},
+            "target_actual": {"x_axis": "category", "y_axis": "amount", "target_field": "target"},
+            "table": {"columns": ["category", "amount"]},
+            "summary_table": {"x_axis": "category", "y_axis": "amount"},
+            "pivot_table": {"x_axis": "category", "series": "series", "y_axis": "amount"},
+        }
+        self.assertEqual(set(configs), VisualizationService.CHART_TYPES)
+        self.assertEqual(set(configs), set(VisualizationService.CHART_CAPABILITIES))
+        for chart_type, fields in configs.items():
+            with self.subTest(chart_type=chart_type):
+                result = VisualizationService.build(frame, {"chart_type": chart_type, "aggregation": "sum", "top_n": 20, **fields})
+                self.assertIn("data", result)
+                self.assertIn("columns", result)
+
     def test_grouped_aggregation_filter_sort_and_percentage(self):
         result = VisualizationService.build(self.frame, {"chart_type": "bar", "x_axis": "segment", "y_axis": "amount", "aggregation": "sum", "sort_order": "asc", "top_n": 10})
         self.assertEqual(result["data"], [{"category": "A", "value": 40.0}, {"category": "B", "value": 60.0}])

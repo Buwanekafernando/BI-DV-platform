@@ -53,7 +53,8 @@ class DashboardRecommender:
                 and item.get("semantic_type") == "numeric_string"
             )
         }
-        chart_objectives = list(dict.fromkeys(cls.OBJECTIVES[item] for item in (objectives or ["performance_monitoring", "category_comparison", "trend_analysis"])))
+        normalized_objectives = cls._normalize_objectives(objectives or ["performance_monitoring", "category_comparison", "trend_analysis"])
+        chart_objectives = list(dict.fromkeys(normalized_objectives))
         chart_candidates = ChartRecommender.recommend(frame, objectives=chart_objectives, measures=measures,
                                                         profile=profile, dataset_view=dataset_view)["recommendations"]
         chart_candidates = [item for item in chart_candidates if item.get("measure") not in high_uniqueness]
@@ -175,8 +176,17 @@ class DashboardRecommender:
         for value, choices, label in checks:
             if value not in choices: raise ValueError(f"Unsupported {label}: {value}")
         if view not in {"original", "transformed"}: raise ValueError("Dataset view must be original or transformed")
-        unknown = set(objectives) - set(DashboardRecommender.OBJECTIVES)
-        if unknown: raise ValueError(f"Unsupported analytical objectives: {', '.join(sorted(unknown))}")
+        DashboardRecommender._normalize_objectives(objectives)
+
+    @staticmethod
+    def _normalize_objectives(objectives):
+        """Accept the wizard's public preference keys and chart-engine objective keys."""
+        reverse = {value: value for value in DashboardRecommender.OBJECTIVES.values()}
+        reverse.update(DashboardRecommender.OBJECTIVES)
+        unknown = set(objectives) - set(reverse)
+        if unknown:
+            raise ValueError(f"Unsupported analytical objectives: {', '.join(sorted(unknown))}")
+        return [reverse[item] for item in objectives]
 
     @staticmethod
     def _kpis(frame, profile, measures, excluded_identifiers):

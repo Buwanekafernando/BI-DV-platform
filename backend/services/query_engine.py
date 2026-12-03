@@ -1,3 +1,5 @@
+import ast
+import numpy as np
 import pandas as pd
 from typing import List, Dict, Any, Set
 import re
@@ -63,21 +65,11 @@ class QueryEngine:
                      # If col_expr is an expression (e.g. "A * B"), eval it row-level first
                      target_col = col_expr
                      if col_expr not in df.columns:
-                         try:
-                             # Proactively backtick known columns in the expression
-                             safe_expr = col_expr
-                             # Sort columns by length descending to avoid partial replacement (e.g. "Total" vs "Total Sales")
-                             sorted_cols = sorted(df.columns.tolist(), key=len, reverse=True)
-                             for col in sorted_cols:
-                                 if col in safe_expr and not f"`{col}`" in safe_expr:
-                                     # Simple replacement with backticks for col names with spaces or special chars
-                                     if any(c in col for c in " %-+*/()"):
-                                         safe_expr = safe_expr.replace(col, f"`{col}`")
-                             
-                             df[col_expr] = df.eval(safe_expr)
-                         except Exception as e:
-                             print(f"Warning: could not pre-evaluate row-level expression '{col_expr}': {e}")
-                     
+                         df = TransformationService.apply_step(
+                             df,
+                             {"type": "derived_column", "params": {"name": col_expr, "formula": col_expr}},
+                         )
+
                      internal_aggs.append(AggregationRequest(column=col_expr, function=AggregationType(func_lower)))
 
         # 3. Build the full list of aggregations (User requested + internal dependencies)
@@ -253,34 +245,54 @@ class QueryEngine:
     
     @staticmethod
     def _evaluate_aggregate_measures(df: pd.DataFrame, measures: List[Dict[str, Any]]) -> pd.DataFrame:
-        """Evaluate aggregate formulas on the aggregated result"""
-        for m in measures:
-            name = m["name"]
-            formula = m["formula"]
-            
-            # Map "SUM(Profit)" to "`Profit_sum`" in the formula
-            # Using backticks for columns that have spaces or special characters
-            def replacer(match):
-                func, col_expr = match.groups()
-                func_lower = func.lower()
-                if func_lower == "mean": func_lower = "avg"
-                
-                target = f"{col_expr}_{func_lower}"
-                # If name has spaces or special chars, backtick it for df.eval
-                if any(c in target for c in " %-+*/()"):
-                    return f"`{target}`"
-                return target
-            
-            # Improved regex for multi-word or expressions
-            clean_formula = re.sub(r'(\w+)\(([^)]+)\)', replacer, formula)
-            
+        """Evaluate aggregate formulas with a restricted arithmetic AST."""
+        for measure in measures:
+            name, formula = measure["name"], measure["formula"]
             try:
-                # Handle raw columns in formula that aren't inside aggregations (unlikely but possible)
-                # We prioritize the mapped aggregate results
-                df[name] = df.eval(clean_formula)
-            except Exception as e:
-                print(f"Error evaluating aggregate measure {name}: {e}")
-                
+                aliases = {}
+
+                def replace_aggregate(match):
+                    function, expression = match.groups()
+                    normalized = function.lower()
+                    if normalized == "mean": normalized = "avg"
+                    if normalized not in {"sum", "avg", "count", "min", "max", "median", "std"}:
+                        raise ValueError(f"Unsupported aggregate function: {function}")
+                    target = f"{expression.strip()}_{normalized}"
+                    if target not in df.columns:
+                        raise ValueError(f"Aggregate input is unavailable: {target}")
+                    alias = f"aggregate_{len(aliases)}"
+                    aliases[alias] = target
+                    return alias
+
+                expression = re.sub(
+                    r"(SUM|AVG|MEAN|COUNT|MIN|MAX|MEDIAN|STD)\(([^()]+)\)",
+                    replace_aggregate,
+                    formula,
+                    flags=re.IGNORECASE,
+                )
+                tree = ast.parse(expression, mode="eval")
+
+                def evaluate(node):
+                    if isinstance(node, ast.Expression): return evaluate(node.body)
+                    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool): return node.value
+                    if isinstance(node, ast.Name) and node.id in aliases: return df[aliases[node.id]]
+                    if isinstance(node, ast.BinOp) and type(node.op) in {ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow}:
+                        left, right = evaluate(node.left), evaluate(node.right)
+                        operation = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b, ast.Div: lambda a, b: a / b, ast.FloorDiv: lambda a, b: a // b, ast.Mod: lambda a, b: a % b, ast.Pow: lambda a, b: a ** b}[type(node.op)]
+                        return operation(left, right)
+                    if isinstance(node, ast.UnaryOp) and type(node.op) in {ast.UAdd, ast.USub}:
+                        value = evaluate(node.operand)
+                        return value if isinstance(node.op, ast.UAdd) else -value
+                    raise ValueError("Aggregate formulas allow only supported aggregate calls, constants, and arithmetic")
+
+                value = evaluate(tree)
+                if isinstance(value, pd.Series):
+                    value = pd.to_numeric(value, errors="coerce").replace([np.inf, -np.inf], np.nan)
+                elif isinstance(value, (int, float)) and not np.isfinite(value):
+                    value = np.nan
+                df[name] = value
+            except (SyntaxError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+                raise ValueError(f"Aggregate measure '{name}' is invalid: {exc}") from exc
         return df
 
     @staticmethod
@@ -311,16 +323,10 @@ class QueryEngine:
                     for func, col_expr in deps:
                         # Pre-evaluate row-level part if expression
                         if col_expr not in df_preview.columns:
-                            try:
-                                safe_expr = col_expr
-                                sorted_cols = sorted(df_preview.columns.tolist(), key=len, reverse=True)
-                                for col in sorted_cols:
-                                    if col in safe_expr and not f"`{col}`" in safe_expr:
-                                        if any(c in col for c in " %-+*/()"):
-                                            safe_expr = safe_expr.replace(col, f"`{col}`")
-                                df_preview[col_expr] = df_preview.eval(safe_expr)
-                            except:
-                                pass
+                            df_preview = TransformationService.apply_step(
+                                df_preview,
+                                {"type": "derived_column", "params": {"name": col_expr, "formula": col_expr}},
+                            )
 
                         if col_expr in df_preview.columns:
                             func_lower = func.lower()

@@ -2,6 +2,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 
 # ============= User Schemas =============
 class UserCreate(BaseModel):
@@ -204,6 +205,41 @@ class ReportResponse(BaseModel):
     report_type: str
     file_path: str
     created_at: datetime
+
+
+class ReportComponent(BaseModel):
+    id: str
+    type: Literal["heading", "text", "kpi", "chart", "table", "statistics", "findings", "page_break", "methodology", "data_quality"]
+    title: Optional[str] = Field(default=None, max_length=160)
+    text: Optional[str] = Field(default=None, max_length=12000)
+    chart: Optional[Dict[str, Any]] = None
+    columns: Optional[List[str]] = None
+
+
+class ReportGenerateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=1000)
+    report_type: str = Field(default="custom_business", max_length=80)
+    audience: str = Field(default="business_analysts", max_length=80)
+    detail_level: Literal["brief", "standard", "comprehensive"] = "standard"
+    business_purpose: Optional[str] = Field(default=None, max_length=500)
+    confidentiality: Optional[str] = Field(default=None, max_length=80)
+    format: Literal["pdf", "xlsx", "csv"]
+    source_type: Literal["dashboard", "dataset"] = "dataset"
+    dashboard_id: Optional[str] = None
+    dataset_id: Optional[str] = None
+    dataset_view: Literal["original", "transformed"] = "transformed"
+    orientation: Literal["portrait", "landscape"] = "portrait"
+    theme: str = Field(default="Corporate Light", max_length=80)
+    custom_colors: Optional[Dict[str, str]] = None
+    company_name: Optional[str] = Field(default=None, max_length=120)
+    author: Optional[str] = Field(default=None, max_length=120)
+    logo_data: Optional[str] = Field(default=None, max_length=700_000)
+    reporting_period: Optional[Dict[str, str]] = None
+    filters: List[Dict[str, Any]] = Field(default_factory=list, max_length=50)
+    include_dashboard_filters: bool = True
+    date_field: Optional[str] = Field(default=None, max_length=160)
+    components: List[ReportComponent] = Field(default_factory=list, max_length=60)
 
 
 class ChartConfig(BaseModel):

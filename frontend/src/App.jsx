@@ -14,6 +14,7 @@ const DatasetProfile = lazy(() => import("./components/DatasetProfile"));
 const Dashboard = lazy(() => import("./components/Dashboard"));
 const DataPreparation = lazy(() => import("./components/DataPreparation"));
 const MeasureBuilder = lazy(() => import("./components/MeasureBuilder"));
+const ReportBuilder = lazy(() => import("./components/ReportBuilder"));
 
 function MainApp() {
   const { user, logout } = useAuth();
@@ -95,6 +96,7 @@ function MainApp() {
           </label>
           {datasetsError && <button className="app-dataset-retry" onClick={refreshDatasets} title={datasetsError}>Retry datasets</button>}
           <span style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>Welcome, <strong>{user.username || user.email}</strong></span>
+          <button onClick={() => setCurrentView("reports")} className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}>Reports</button>
           <button onClick={logout} className="btn btn-secondary" style={{ padding: '0.4rem 0.8rem', fontSize: '0.85rem' }}>Logout</button>
         </div>
       </header>
@@ -102,7 +104,7 @@ function MainApp() {
       {/* Main Container */}
       <div className="app-body">
         {/* Sidebar Navigation - Left Rail */}
-        {datasetId && (
+        {(datasetId || currentView === "reports") && (
           <nav className="app-sidebar">
             <div className="nav-section">
               <NavButton
@@ -118,6 +120,7 @@ function MainApp() {
                 icon="📊"
                 label="Report View"
               />
+              <NavButton active={currentView === "reports"} onClick={() => setCurrentView("reports")} icon="📄" label="Reports" />
               <NavButton
                 active={currentView === "data"}
                 onClick={() => setCurrentView("data")}
@@ -145,7 +148,9 @@ function MainApp() {
         {/* Content Area */}
         <main className="main-content">
           <div className="page-container">
-            {!datasetId ? (
+            {currentView === "reports" ? (
+              <Suspense fallback={<div className="card" style={{ padding: "2rem", textAlign: "center" }}>Loading report workspace…</div>}><ReportBuilder initialDashboardId={selectedDashboard?.id} initialDatasetId={datasetId} /></Suspense>
+            ) : !datasetId ? (
               <div className="welcome-section">
                 <div className="card" style={{ maxWidth: '900px', margin: '0 auto', textAlign: 'center', padding: '4rem var(--spacing-lg)' }}>
                   <h1 style={{ fontSize: '2.5rem', color: 'var(--color-secondary-maroon)', marginBottom: 'var(--spacing-md)' }}>{BRANDING.companyName}</h1>
@@ -186,7 +191,7 @@ function MainApp() {
 
                 {currentView === "dashboard" && (
                   <div className="fade-in">
-                    <Dashboard key={`${datasetId}-${selectedDashboard?.id || "new"}`} datasetId={datasetId} datasetName={selectedDatasetName} initialData={selectedDashboard} onStartGuided={startGuidedDashboard} />
+                    <Dashboard key={`${datasetId}-${selectedDashboard?.id || "new"}`} datasetId={datasetId} datasetName={selectedDatasetName} initialData={selectedDashboard} onStartGuided={startGuidedDashboard} onCreateReport={() => setCurrentView("reports")} />
                   </div>
                 )}
 

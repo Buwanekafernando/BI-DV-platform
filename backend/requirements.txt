@@ -11,6 +11,7 @@ passlib[bcrypt]
 bcrypt==4.1.2
 python-dotenv
 reportlab
+openpyxl>=3.1,<4.0
 matplotlib
 seaborn
 pydantic
